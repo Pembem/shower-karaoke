@@ -1,0 +1,42 @@
+[
+  {
+    "id": "mock-morning-static",
+    "file": "morning-static",
+    "title": "Morning Static",
+    "artist": "Hollow Kettle",
+    "album": "Shower Demos",
+    "durationMs": 130000
+  },
+  {
+    "id": "mock-cold-water-anthem",
+    "file": "cold-water-anthem",
+    "title": "Cold Water Anthem",
+    "artist": "The Tile Echoes",
+    "album": "Shower Demos",
+    "durationMs": 221000
+  },
+  {
+    "id": "mock-kitchen-floor-disco",
+    "file": "kitchen-floor-disco",
+    "title": "Kitchen Floor Disco",
+    "artist": "Saturday Static",
+    "album": "Shower Demos",
+    "durationMs": 150000
+  },
+  {
+    "id": "mock-slow-glass",
+    "file": "slow-glass",
+    "title": "Slow Glass",
+    "artist": "Marina Lowe",
+    "album": "Shower Demos",
+    "durationMs": 252000
+  },
+  {
+    "id": "mock-last-one-out",
+    "file": "last-one-out",
+    "title": "Last One Out",
+    "artist": "Night Bus Choir",
+    "album": "Shower Demos",
+    "durationMs": 140000
+  }
+]
