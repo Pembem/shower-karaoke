@@ -1,4 +1,4 @@
-import { describeDelta, type Session, type TallyStats } from '../session';
+import type { Session, TallyStats } from '../session';
 import { el, mmss } from '../util/format';
 
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
@@ -11,10 +11,7 @@ export class TallyScreen {
     if (this.shownFor === session.id) return;
     this.shownFor = session.id;
 
-    const skipped = session.tracks.filter((t) => t.outcome === 'skipped').length;
-    const subtitle = [describeDelta(s.deltaMs), skipped ? `${skipped} ${plural(skipped, 'skip')}.` : '']
-      .filter(Boolean)
-      .join(' ');
+    const subtitle = s.skipped ? `Plus ${s.skipped} ${plural(s.skipped, 'skip')}.` : 'Every song to the end.';
 
     const card = (num: number, label: string, sub: string, accent = false) =>
       el('div', 'tl-card', [
@@ -32,7 +29,7 @@ export class TallyScreen {
 
     this.root.replaceChildren(
       el('div', 'tl-head', [
-        el('div', 'slot-label', [session.completedSet ? 'Set done · towel time' : 'Shower done']),
+        el('div', 'slot-label', ['Shower done · towel time']),
         el('h1', 'tl-title', [`${s.songs} ${plural(s.songs, 'song')} in ${mmss(s.durationMs)}`]),
         el('div', 'tl-sub', [subtitle]),
       ]),

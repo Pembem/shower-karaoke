@@ -1,7 +1,8 @@
 import { sectionIndexAt, type Section } from '../lyrics/sections';
-import type { ShowerSet } from '../set';
+import type { QueueItem } from '../playback/types';
 import { el, mmss, setText } from '../util/format';
 import { SongHeader } from './header';
+import { NextSongLine } from './singing';
 
 export interface ByHeartFrame {
   trackKey: string;
@@ -9,10 +10,9 @@ export interface ByHeartFrame {
   artist: string;
   posMs: number;
   durationMs: number;
-  /** Empty when there are no synced lyrics to infer structure from. */
+  /** Empty unless a manual section override exists (no synced lyrics to infer from). */
   sections: readonly Section[];
-  set: ShowerSet | null;
-  slotIndex: number;
+  next: QueueItem | null;
 }
 
 export function sectionNameSize(name: string): 'xl' | 'l' | 'm' {
@@ -20,6 +20,7 @@ export function sectionNameSize(name: string): 'xl' | 'l' | 'm' {
   return n <= 7 ? 'xl' : n <= 9 ? 'l' : 'm';
 }
 
+/** Songs without synced lyrics: the structure if known, else just the time left. */
 export class ByHeartScreen {
   readonly root: HTMLElement;
   private header = new SongHeader();
@@ -34,24 +35,26 @@ export class ByHeartScreen {
   private blockEls: HTMLElement[] = [];
   private sectionsRef: readonly Section[] | null = null;
   private idx = -2;
+  private nextSong = new NextSongLine();
 
   constructor() {
     this.progress = el('div', 'progress', [this.elapsed, el('div', 'bar', [this.fill]), this.total]);
     this.root = el('section', 'screen byheart', [
       this.header.root,
       el('div', 'bh-centre', [this.now, this.name, this.countdown]),
-      el('footer', 'bh-bottom', [this.blocks, this.progress]),
+      el('footer', 'bh-bottom', [this.blocks, this.progress, this.nextSong.root]),
     ]);
   }
 
   render(f: ByHeartFrame): void {
     this.header.render(f);
+    this.nextSong.render(f.next);
     const has = f.sections.length > 0;
     this.root.classList.toggle('no-sections', !has);
 
     if (!has) {
       // No structure to show: a plain "sing it from memory" with the time left.
-      setText(this.now, 'No lyrics needed');
+      setText(this.now, 'No synced lyrics for this one');
       this.setName('By heart');
       setText(this.countdown, `${mmss(f.durationMs - f.posMs)} left in the song`);
       setText(this.elapsed, mmss(f.posMs));

@@ -1,16 +1,15 @@
-import { CONFIG, pad2 } from '../config';
-import { timeLeftInSetMs, type ShowerSet } from '../set';
+import type { QueueItem } from '../playback/types';
 import { el, mmss, setText } from '../util/format';
 
 export interface UpNextFrame {
-  set: ShowerSet;
-  slotIndex: number;
-  title: string;
-  artist: string;
-  durationMs: number;
-  posMs: number;
-  /** How long Up next stays up. */
+  /** Upcoming songs, soonest first (at least one). */
+  queue: readonly QueueItem[];
+  /** Time left in the current song. */
+  leftMs: number;
+  /** The card's full window, for the ring. */
   windowMs: number;
+  /** The song that's ending. */
+  nowTitle: string;
 }
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -22,17 +21,18 @@ export function titleSize(title: string): 'xl' | 'l' | 'm' {
   return n <= 14 ? 'xl' : n <= 26 ? 'l' : 'm';
 }
 
+/** End-of-song card: the next song big, a countdown, and what follows it. */
 export class UpNextScreen {
   readonly root: HTMLElement;
-  private label = el('div', 'slot-label');
-  private cue = el('div', 'un-cue');
+  private label = el('div', 'slot-label', ['Up next']);
+  private ending = el('div', 'un-cue');
   private title = el('h1', 'un-title');
   private sub = el('div', 'un-sub');
   private ringNum = el('div', 'un-ring-num');
   private ringArc: SVGCircleElement;
   private startIn = el('div', 'un-start');
-  private setLeft = el('div', 'un-set-left');
   private list = el('div', 'un-list');
+  private aside: HTMLElement;
   private listKey = '';
 
   constructor() {
@@ -53,46 +53,39 @@ export class UpNextScreen {
     svg.append(track, arc);
     this.ringArc = arc;
 
+    this.aside = el('aside', 'un-set', [el('div', 'un-set-head', [el('div', 'un-set-title', ['After that'])]), this.list]);
     this.root = el('section', 'screen upnext', [
       el('div', 'un-main', [
         this.label,
-        el('div', 'un-song', [this.cue, this.title, this.sub]),
-        el('div', 'un-count', [
-          el('div', 'un-ring', [svg, this.ringNum]),
-          el('div', 'un-count-text', [this.startIn, el('div', 'un-hint', [CONFIG.controlsHint])]),
-        ]),
+        el('div', 'un-song', [this.ending, this.title, this.sub]),
+        el('div', 'un-count', [el('div', 'un-ring', [svg, this.ringNum]), el('div', 'un-count-text', [this.startIn])]),
       ]),
-      el('aside', 'un-set', [el('div', 'un-set-head', [el('div', 'un-set-title', ['Tonight’s set']), this.setLeft]), this.list]),
+      this.aside,
     ]);
   }
 
   render(f: UpNextFrame): void {
-    const slot = f.set.entries[f.slotIndex].slot;
-    setText(this.label, `Up next · ${pad2(slot.n)} · ${slot.upNext}`);
-    setText(this.cue, slot.cue);
-    if (this.title.textContent !== f.title) {
-      this.title.textContent = f.title;
-      this.title.dataset.size = titleSize(f.title);
+    const next = f.queue[0];
+    setText(this.ending, `${f.nowTitle} is ending`);
+    if (this.title.textContent !== next.title) {
+      this.title.textContent = next.title;
+      this.title.dataset.size = titleSize(next.title);
     }
-    setText(this.sub, `${f.artist} · ${mmss(f.durationMs)}`);
+    setText(this.sub, `${next.artist} · ${mmss(next.durationMs)}`);
 
-    const remaining = Math.max(0, f.windowMs - f.posMs);
-    const secs = Math.max(1, Math.ceil(remaining / 1000));
+    const secs = Math.max(1, Math.ceil(f.leftMs / 1000));
     setText(this.ringNum, String(secs));
-    setText(this.startIn, `Lyrics in ${secs} second${secs === 1 ? '' : 's'}`);
-    this.ringArc.setAttribute('stroke-dashoffset', (CIRC * (1 - remaining / f.windowMs)).toFixed(1));
+    setText(this.startIn, `Starts in ${secs} second${secs === 1 ? '' : 's'}`);
+    this.ringArc.setAttribute('stroke-dashoffset', (CIRC * (1 - Math.max(0, f.leftMs) / f.windowMs)).toFixed(1));
 
-    setText(this.setLeft, `${mmss(timeLeftInSetMs(f.set, f.slotIndex, f.posMs))} left`);
-
-    const key = `${f.slotIndex}|${f.set.entries.map((e) => e.trackId).join()}`;
+    const after = f.queue.slice(1);
+    const key = after.map((q) => `${q.trackId}|${q.title}`).join();
     if (key !== this.listKey) {
       this.listKey = key;
+      this.aside.classList.toggle('empty', after.length === 0);
       this.list.replaceChildren(
-        ...f.set.entries.map((e, i) =>
-          el('div', `un-row ${i < f.slotIndex ? 'done' : i === f.slotIndex ? 'current' : 'todo'}`, [
-            el('div', 'un-row-slot', [`${pad2(e.slot.n)} · ${e.slot.short}`]),
-            el('div', 'un-row-title', [e.title]),
-          ]),
+        ...after.map((q) =>
+          el('div', 'un-row todo', [el('div', 'un-row-title', [q.title]), el('div', 'un-row-slot', [q.artist])]),
         ),
       );
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { appRoot, codeChallenge, redirectUri } from '../src/spotify/auth';
-import { parseCurrentlyPlaying } from '../src/spotify/source';
+import { parseCurrentlyPlaying, parseQueue } from '../src/spotify/source';
 
 describe('parseCurrentlyPlaying', () => {
   it('returns null for 204 / empty', () => {
@@ -57,5 +57,29 @@ describe('auth helpers', () => {
   it('computes the RFC 7636 example challenge', async () => {
     // Appendix B of RFC 7636.
     expect(await codeChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk')).toBe('E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
+  });
+});
+
+describe('parseQueue', () => {
+  it('lists upcoming songs, soonest first, skipping junk', () => {
+    const q = parseQueue({
+      currently_playing: { id: 'now' },
+      queue: [
+        { id: 'a', name: 'Song A', duration_ms: 200_000, artists: [{ name: 'X' }, { name: 'Y' }] },
+        null,
+        { id: 'loc', name: 'Local', is_local: true, artists: [{ name: 'Me' }] },
+        { id: 'ep', name: 'Episode 4', type: 'episode', show: { name: 'A Podcast' } },
+        { id: 'nameless' },
+      ],
+    });
+    expect(q).toEqual([
+      { trackId: 'a', title: 'Song A', artist: 'X, Y', durationMs: 200_000 },
+      { trackId: null, title: 'Local', artist: 'Me', durationMs: 0 },
+      { trackId: 'ep', title: 'Episode 4', artist: 'A Podcast', durationMs: 0 },
+    ]);
+  });
+  it('is empty for nothing queued', () => {
+    expect(parseQueue(null)).toEqual([]);
+    expect(parseQueue({ queue: [] })).toEqual([]);
   });
 });

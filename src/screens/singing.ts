@@ -9,8 +9,10 @@ import {
   type LineTiming,
   type WordMap,
 } from '../lyrics/cursor';
-import type { ShowerSet } from '../set';
+import type { Section } from '../lyrics/sections';
+import type { QueueItem } from '../playback/types';
 import { SongHeader } from './header';
+import { SectionStrip } from './sectionstrip';
 import { el, mmss, setText } from '../util/format';
 
 export interface SingingFrame {
@@ -20,9 +22,9 @@ export interface SingingFrame {
   posMs: number;
   durationMs: number;
   lines: readonly LyricLine[];
-  set: ShowerSet | null;
-  /** Index into set.entries, or -1 when the track isn't part of the set. */
-  slotIndex: number;
+  sections: readonly Section[];
+  /** The song after this one, if anything is queued. */
+  next: QueueItem | null;
 }
 
 /** Size tier for the current line, by length — no measuring, no layout reads. */
@@ -48,8 +50,8 @@ export class SingingScreen {
   private elapsed: HTMLElement;
   private total: HTMLElement;
   private fill: HTMLElement;
-  private strip: HTMLElement;
-  private segs: HTMLElement[] = [];
+  private sections = new SectionStrip();
+  private nextSong = new NextSongLine();
 
   // Cached per-line work.
   private trackKey = '';
@@ -57,7 +59,6 @@ export class SingingScreen {
   private timing: LineTiming | null = null;
   private words: WordMap | null = null;
   private sungCount = -1;
-  private stripKey = '';
 
   constructor() {
     this.prev = el('p', 'line prev');
@@ -70,14 +71,13 @@ export class SingingScreen {
     this.elapsed = el('span', 'time');
     this.total = el('span', 'time');
     this.fill = el('div', 'bar-fill');
-    this.strip = el('div', 'set-strip');
 
     this.root = el('section', 'screen singing', [
-      this.header.root,
+      el('div', 'head', [this.header.root, this.sections.root]),
       this.lyrics,
       el('footer', 'bottom', [
         el('div', 'progress', [this.elapsed, el('div', 'bar', [this.fill]), this.total]),
-        this.strip,
+        this.nextSong.root,
       ]),
     ]);
   }
@@ -89,7 +89,7 @@ export class SingingScreen {
     }
 
     this.header.render(f);
-    this.root.classList.toggle('no-set', !(f.set && f.slotIndex >= 0));
+    this.sections.render(f.sections, f.posMs, f.durationMs);
     this.renderLyrics(f);
     this.renderFooter(f);
   }
@@ -157,19 +157,22 @@ export class SingingScreen {
     const frac = f.durationMs > 0 ? Math.min(1, f.posMs / f.durationMs) : 0;
     this.fill.style.transform = `scaleX(${frac.toFixed(4)})`;
 
-    const stripKey = f.set && f.slotIndex >= 0 ? `${f.slotIndex}/${f.set.entries.length}` : '';
-    if (stripKey !== this.stripKey) {
-      this.stripKey = stripKey;
-      this.strip.replaceChildren();
-      this.segs = [];
-      if (f.set && f.slotIndex >= 0) {
-        f.set.entries.forEach((e, idx) => {
-          const state = idx < f.slotIndex ? 'done' : idx === f.slotIndex ? 'current' : 'todo';
-          const seg = el('div', `seg ${state}`, [el('div', 'seg-bar'), el('div', 'seg-label', [e.slot.short])]);
-          this.segs.push(seg);
-          this.strip.append(seg);
-        });
-      }
-    }
+    this.nextSong.render(f.next);
+  }
+}
+
+/** "Next  Title — Artist" in the footer, between the two control corners. */
+export class NextSongLine {
+  readonly root = el('div', 'next-song');
+  private label = el('span', 'next-label', ['Next']);
+  private text = el('span', 'next-text');
+
+  constructor() {
+    this.root.append(this.label, this.text);
+  }
+
+  render(next: QueueItem | null): void {
+    this.root.classList.toggle('empty', !next);
+    setText(this.text, next ? `${next.title} — ${next.artist}` : '');
   }
 }

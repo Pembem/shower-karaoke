@@ -7,8 +7,6 @@ export interface PlayedTrack {
   trackId: string;
   title: string;
   artist: string;
-  /** 1-based slot number, or 0 if not part of the set. */
-  slot: number;
   startedAt: number;
   endedAt: number | null;
   outcome: 'completed' | 'skipped' | 'playing';
@@ -19,16 +17,15 @@ export interface Session {
   id: string;
   startedAt: number;
   endedAt: number | null;
-  /** True when the closer finished (the set was sung through). */
-  completedSet: boolean;
+  /** Last time anything was playing; lets a reload mid-shower pick the session back up. */
+  updatedAt: number;
   tracks: PlayedTrack[];
 }
 
 export interface TallyStats {
   songs: number;
   durationMs: number;
-  /** Positive = over target. */
-  deltaMs: number;
+  skipped: number;
   retakes: number;
   /** Title of the most-restarted song this shower, if any. */
   retakeSong: string | null;
@@ -80,7 +77,7 @@ export function streaks(sessionStarts: number[], today: number): { current: numb
  * @param session the shower that just ended
  * @param history every logged session, including `session`
  */
-export function computeTally(session: Session, history: readonly Session[], targetMs: number, now: number): TallyStats {
+export function computeTally(session: Session, history: readonly Session[], now: number): TallyStats {
   const completed = session.tracks.filter((t) => t.outcome === 'completed');
   const durationMs = Math.max(0, (session.endedAt ?? now) - session.startedAt);
 
@@ -122,7 +119,7 @@ export function computeTally(session: Session, history: readonly Session[], targ
   return {
     songs: completed.length,
     durationMs,
-    deltaMs: durationMs - targetMs,
+    skipped: session.tracks.filter((t) => t.outcome === 'skipped').length,
     retakes,
     retakeSong,
     streakDays: current,
@@ -131,12 +128,4 @@ export function computeTally(session: Session, history: readonly Session[], targ
     distinctThisWeek: new Set(weekTracks.map((t) => t.trackId)).size,
     topThisMonth,
   };
-}
-
-/** "52 seconds over" / "1:10 under" / "Right on time". */
-export function describeDelta(deltaMs: number): string {
-  const s = Math.round(Math.abs(deltaMs) / 1000);
-  if (s < 10) return 'Right on target.';
-  const amount = s < 60 ? `${s} seconds` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  return `${amount} ${deltaMs > 0 ? 'over' : 'under'} target.`;
 }

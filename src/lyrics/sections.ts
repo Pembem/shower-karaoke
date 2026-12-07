@@ -193,7 +193,7 @@ export function sectionIndexAt(sections: readonly Section[], posMs: number): num
 }
 
 /**
- * Manual override (stored per track, edited in the set builder): just names
+ * Manual override (stored per track; an editor is planned): just names
  * and start times; ends are derived.
  */
 export interface SectionOverride {

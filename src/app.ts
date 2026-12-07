@@ -3,32 +3,54 @@ import { Director, trackKey, type LyricsState, type ScreenId } from './director'
 import type { Lyrics, LyricsProvider } from './lyrics/provider';
 import { detectSections, sectionsFromOverride, type Section, type SectionOverride } from './lyrics/sections';
 import { PlaybackClock } from './playback/clock';
-import type { NowPlaying, PlaybackSource } from './playback/types';
+import type { NowPlaying, PlaybackSource, QueueItem } from './playback/types';
 import { ByHeartScreen } from './screens/byheart';
 import { IdleScreen } from './screens/idle';
 import { SingingScreen } from './screens/singing';
 import { TallyScreen } from './screens/tally';
 import { UpNextScreen } from './screens/upnext';
-import { slotIndexForTrack, type ShowerSet } from './set';
-import { idbGet } from './util/idb';
+import { idbDelete, idbGet, idbSet } from './util/idb';
 import { cleanTitle } from './lyrics/match';
 import { AuthError } from './spotify/auth';
 import { RateLimited } from './spotify/api';
 import { ScreenAwake } from './wakelock';
 import { el } from './util/format';
+import { TouchControls } from './controls/zones';
+import type { Session } from './session';
 
 export interface AppDeps {
   source: PlaybackSource;
   lyrics: LyricsProvider;
-  set: ShowerSet | null;
   /** Interpolation rate (mock fast-forward); 1 for Spotify. */
   rate?: number;
+  /** Logged showers, oldest first (for streaks and the tally). */
+  history?: Session[];
+  /** A shower that was still open when the page last closed. */
+  openSession?: Session | null;
+  /** Save a session whenever it changes. */
+  persist?: (s: Session) => void;
 }
 
 interface TrackLyrics {
   key: string;
   lyrics: Lyrics | null;
   sections: Section[];
+  /** Sections come from a hand-made override, not detection. */
+  overridden: boolean;
+}
+
+/** The song now playing, as Setup's section editor needs it. */
+export interface CurrentSong {
+  trackId: string;
+  title: string;
+  artist: string;
+  durationMs: number;
+  /** Live position — call again for a fresh one. */
+  posMs: number;
+  sections: Section[];
+  overridden: boolean;
+  /** Synced lyrics exist, so "back to automatic" has something to go back to. */
+  canDetect: boolean;
 }
 
 /**
@@ -40,11 +62,15 @@ export class App {
   private clock: PlaybackClock;
   private director: Director;
   private np: NowPlaying | null = null;
-  private track: TrackLyrics = { key: '', lyrics: null, sections: [] };
+  private track: TrackLyrics = { key: '', lyrics: null, sections: [], overridden: false };
   private pollTimer = 0;
   private failures = 0;
   private rate: number;
-  private set: ShowerSet | null;
+  /** Upcoming songs, fetched when a track starts (and again near its end). */
+  private queue: QueueItem[] = [];
+  private queueFor = '';
+  private queueRefreshed = false;
+  private controls: TouchControls;
   /** Overrides the Idle note: setup problems, connection trouble. */
   private status = '';
   private authLost = false;
@@ -65,11 +91,34 @@ export class App {
     private readonly deps: AppDeps,
   ) {
     this.rate = deps.rate ?? 1;
-    this.set = deps.set;
     this.clock = new PlaybackClock({ rate: this.rate });
-    this.director = new Director({ targetSetMs: CONFIG.targetSetMs, rate: this.rate });
+    this.director = new Director(
+      { rate: this.rate, endCardMs: CONFIG.endCardMs },
+      deps.history ?? [],
+      deps.persist ?? (() => {}),
+    );
+    if (deps.openSession) this.director.restore(deps.openSession, Date.now());
     this.stage = el('div', 'stage');
     if (deps.source.name === 'mock') this.stage.append(el('div', 'mock-badge', ['MOCK']));
+
+    const src = deps.source;
+    const act = (fn: () => Promise<void>) => async () => {
+      await fn();
+      this.pollSoon();
+    };
+    this.controls = new TouchControls([
+      {
+        side: 'left',
+        label: 'Restart',
+        icon: '↺',
+        holdLabel: 'Back 10s',
+        press: { holdMs: 700, repeatMs: 1000 },
+        onTap: act(() => src.restart()),
+        onHold: act(() => src.seekBy(-10_000)),
+      },
+      { side: 'right', label: 'Skip', icon: '⏭', onTap: act(() => src.skip()) },
+    ]);
+    this.stage.append(this.controls.root);
     this.mount.append(this.stage);
   }
 
@@ -77,18 +126,10 @@ export class App {
     return this.stage;
   }
 
-  get currentSet(): ShowerSet | null {
-    return this.set;
-  }
-
-  setSet(set: ShowerSet | null): void {
-    this.set = set;
-  }
-
-  /** Track ids sung in the last `showers` showers (the set builder avoids them). */
-  recentTrackIds(showers: number): Set<string> {
-    const recent = this.director.history.slice(-showers);
-    return new Set(recent.flatMap((s) => s.tracks.map((t) => t.trackId)));
+  /** Every logged shower (for the export). */
+  get sessions(): Session[] {
+    const open = this.director.session;
+    return open ? [...this.director.history, open] : [...this.director.history];
   }
 
   get statusText(): string {
@@ -139,23 +180,19 @@ export class App {
           at,
         );
         this.ensureLyrics(np);
+        this.ensureQueue(np);
         next = np.isPlaying ? CONFIG.pollPlayingMs : CONFIG.pollPausedMs;
       } else if (np) {
         next = CONFIG.pollPausedMs; // ad / podcast: check back soon
       }
-      this.director.observe({
-        np,
-        slotIndex: np ? slotIndexForTrack(this.set, np) : -1,
-        setSize: this.set?.entries.length ?? 0,
-        now: Date.now(),
-      });
+      this.director.observe({ np, now: Date.now() });
     } catch (err) {
       if (err instanceof AuthError && err.needsLogin) {
         // Refresh token revoked/expired: only a new login helps. Stop polling.
         this.authLost = true;
         this.np = null;
         this.status = 'Spotify needs reconnecting — hold the top-left corner for Setup';
-        this.director.observe({ np: null, slotIndex: -1, setSize: this.set?.entries.length ?? 0, now: Date.now() });
+        this.director.observe({ np: null, now: Date.now() });
         return;
       }
       this.failures++;
@@ -167,7 +204,7 @@ export class App {
         if (this.failures >= 4) {
           this.np = null;
           this.status = 'Can’t reach Spotify — retrying';
-          this.director.observe({ np: null, slotIndex: -1, setSize: this.set?.entries.length ?? 0, now: Date.now() });
+          this.director.observe({ np: null, now: Date.now() });
         }
       }
       console.warn('poll failed', err);
@@ -177,10 +214,35 @@ export class App {
     this.pollTimer = window.setTimeout(() => void this.poll(), next);
   }
 
+  /**
+   * The queue is read when a song starts and once more in its last 30s
+   * (you may have added something on the phone). A failure just leaves the
+   * Next line empty — it's a nicety, never a reason to show an error.
+   */
+  private ensureQueue(np: NowPlaying): void {
+    const key = trackKey(np);
+    const nearEnd = np.durationMs - np.progressMs < 30_000;
+    if (key === this.queueFor && (this.queueRefreshed || !nearEnd)) return;
+    if (key !== this.queueFor) {
+      this.queueFor = key;
+      this.queueRefreshed = false;
+      // Drop the old queue's head if it's the song now playing.
+      if (this.queue[0] && trackKey(this.queue[0]) === key) this.queue = this.queue.slice(1);
+    } else {
+      this.queueRefreshed = true;
+    }
+    this.deps.source
+      .queue()
+      .then((q) => {
+        if (this.queueFor === key) this.queue = q;
+      })
+      .catch((e) => console.warn('queue failed', e));
+  }
+
   private ensureLyrics(np: NowPlaying): void {
     const key = trackKey(np);
     if (key === this.track.key) return;
-    const entry: TrackLyrics = { key, lyrics: null, sections: [] };
+    const entry: TrackLyrics = { key, lyrics: null, sections: [], overridden: false };
     this.track = entry;
     this.lyricsRetries = 0;
     this.loadLyrics(np, entry);
@@ -192,12 +254,8 @@ export class App {
       : Promise.resolve(undefined);
     Promise.all([this.deps.lyrics.get(np).catch((): Lyrics => ({ kind: 'none' })), overrideP]).then(([lyrics, override]) => {
       if (this.track !== entry) return;
-      entry.sections = override?.sections?.length
-        ? sectionsFromOverride(override, np.durationMs)
-        : lyrics.kind === 'synced'
-          ? detectSections(lyrics.lines, np.durationMs)
-          : [];
       entry.lyrics = lyrics;
+      this.applySections(entry, override, np.durationMs);
       // LRCLIB unreachable: show By heart now, try again shortly.
       if (lyrics.kind === 'none' && lyrics.retryable && this.lyricsRetries < 3) {
         this.lyricsRetries++;
@@ -206,6 +264,42 @@ export class App {
         }, 20_000);
       }
     });
+  }
+
+  private applySections(entry: TrackLyrics, override: SectionOverride | undefined | null, durationMs: number): void {
+    const l = entry.lyrics;
+    entry.overridden = !!override?.sections?.length;
+    entry.sections = entry.overridden
+      ? sectionsFromOverride(override!, durationMs)
+      : l?.kind === 'synced'
+        ? detectSections(l.lines, durationMs)
+        : [];
+  }
+
+  /** The song playing now, or null (nothing playing, an ad, a local file, lyrics still loading). */
+  currentSong(): CurrentSong | null {
+    const np = this.np;
+    if (!np || np.kind !== 'track' || !np.trackId || trackKey(np) !== this.track.key || !this.track.lyrics) return null;
+    return {
+      trackId: np.trackId,
+      title: cleanTitle(np.title),
+      artist: np.artist,
+      durationMs: np.durationMs,
+      posMs: this.clock.position(performance.now()),
+      sections: this.track.sections,
+      overridden: this.track.overridden,
+      canDetect: this.track.lyrics.kind === 'synced',
+    };
+  }
+
+  /** Saves (or with null, deletes) hand-made sections for a track; applies at once if it's playing. */
+  async setSectionOverride(trackId: string, o: SectionOverride | null): Promise<void> {
+    if (o && o.sections.length) await idbSet('sectionOverrides', trackId, o);
+    else await idbDelete('sectionOverrides', trackId);
+    const np = this.np;
+    if (np && np.trackId === trackId && trackKey(np) === this.track.key) {
+      this.applySections(this.track, o, np.durationMs);
+    }
   }
 
   private show(id: ScreenId, screen: HTMLElement): void {
@@ -220,16 +314,25 @@ export class App {
   private frame(now: number): boolean {
     const np = this.np;
     const wall = Date.now();
-    const set = this.set;
-    const slotIndex = np ? slotIndexForTrack(set, np) : -1;
     const posMs = np && np.kind === 'track' ? this.clock.position(now) : 0;
     const lyrics = np && trackKey(np) === this.track.key ? this.track.lyrics : null;
     const lyricsState: LyricsState = lyrics ? (lyrics.kind as LyricsState) : 'loading';
-    const byHeartSlot = !!set && slotIndex >= 0 && set.entries[slotIndex].slot.byHeart;
+    const queue = np && trackKey(np) === this.queueFor ? this.queue : [];
+    const next = queue[0] ? { ...queue[0], title: cleanTitle(queue[0].title) } : null;
+    const sections = np && trackKey(np) === this.track.key ? this.track.sections : [];
 
-    const id = this.director.decide({ np, posMs, now: wall, byHeartSlot, lyrics: lyricsState });
+    const id = this.director.decide({
+      np,
+      posMs,
+      now: wall,
+      lyrics: lyricsState,
+      hasNext: !!next,
+      lyricsDoneMs: lyrics?.kind === 'synced' ? lyricsDoneAt(lyrics) : 0,
+    });
+    const playingScreen = id === 'singing' || id === 'byheart' || id === 'upnext';
     // Keep the screen on only while a song is actually playing.
-    this.awake.set(!!np && np.isPlaying && (id === 'singing' || id === 'byheart' || id === 'upnext'));
+    this.awake.set(!!np && np.isPlaying && playingScreen);
+    this.controls.visible = playingScreen;
 
     switch (id) {
       case 'tally': {
@@ -242,7 +345,7 @@ export class App {
         const note = this.status
           ? this.status
           : !np
-          ? 'Start the Shower Set on your phone'
+          ? 'Press play on your phone'
           : np.kind === 'ad'
             ? 'Ad break'
             : np.kind === 'episode'
@@ -254,13 +357,10 @@ export class App {
       }
       case 'upnext': {
         this.upnext.render({
-          set: set!,
-          slotIndex,
-          title: cleanTitle(np!.title),
-          artist: np!.artist,
-          durationMs: np!.durationMs,
-          posMs,
-          windowMs: this.director.cfg.upNextMs,
+          queue: queue.slice(0, CONFIG.upNextCount).map((q) => ({ ...q, title: cleanTitle(q.title) })),
+          leftMs: np!.durationMs - posMs,
+          windowMs: this.director.cfg.endCardMs,
+          nowTitle: cleanTitle(np!.title),
         });
         this.show(id, this.upnext.root);
         return false;
@@ -272,9 +372,8 @@ export class App {
           artist: np!.artist,
           posMs,
           durationMs: np!.durationMs,
-          sections: this.track.sections,
-          set,
-          slotIndex,
+          sections,
+          next,
         });
         this.byheart.root.classList.toggle('paused', !np!.isPlaying);
         this.show(id, this.byheart.root);
@@ -288,8 +387,8 @@ export class App {
           posMs,
           durationMs: np!.durationMs,
           lines: lyrics?.kind === 'synced' ? lyrics.lines : [],
-          set,
-          slotIndex,
+          sections,
+          next,
         });
         this.singing.root.classList.toggle('paused', !np!.isPlaying);
         this.show(id, this.singing.root);
@@ -302,4 +401,11 @@ export class App {
   get state() {
     return { screen: this.screenId, np: this.np, director: this.director };
   }
+}
+
+/** When the last sung line is over: its start plus a few seconds. */
+function lyricsDoneAt(l: Lyrics): number {
+  if (l.kind !== 'synced') return 0;
+  for (let i = l.lines.length - 1; i >= 0; i--) if (l.lines[i].text) return l.lines[i].t + 4000;
+  return 0;
 }

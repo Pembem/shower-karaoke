@@ -1,4 +1,4 @@
-import type { ItemKind, NowPlaying, PlaybackSource } from '../playback/types';
+import type { ItemKind, NowPlaying, PlaybackSource, QueueItem } from '../playback/types';
 import { spotify } from './api';
 
 /** The subset of GET /me/player/currently-playing we use. */
@@ -55,6 +55,32 @@ export function parseCurrentlyPlaying(j: CurrentlyPlayingJson | null, sampledAt?
   };
 }
 
+/** The subset of GET /me/player/queue we use. */
+export interface QueueJson {
+  currently_playing?: { id?: string | null } | null;
+  queue?: ({
+    id?: string | null;
+    name?: string;
+    duration_ms?: number;
+    is_local?: boolean;
+    type?: string;
+    artists?: { name?: string }[];
+    show?: { name?: string };
+  } | null)[];
+}
+
+/** Upcoming items, soonest first. Pure, unit-tested. */
+export function parseQueue(j: QueueJson | null): QueueItem[] {
+  return (j?.queue ?? [])
+    .filter((it): it is NonNullable<typeof it> => !!it && !!it.name)
+    .map((it) => ({
+      trackId: it.is_local ? null : (it.id ?? null),
+      title: it.name!,
+      artist: (it.artists ?? []).map((a) => a.name ?? '').filter(Boolean).join(', ') || it.show?.name || '',
+      durationMs: it.duration_ms ?? 0,
+    }));
+}
+
 export class SpotifySource implements PlaybackSource {
   readonly name = 'spotify' as const;
   private last: NowPlaying | null = null;
@@ -65,6 +91,10 @@ export class SpotifySource implements PlaybackSource {
     const np = parseCurrentlyPlaying(j, (t0 + performance.now()) / 2);
     this.last = np;
     return np;
+  }
+
+  async queue(): Promise<QueueItem[]> {
+    return parseQueue(await spotify<QueueJson>('/me/player/queue'));
   }
 
   async restart(): Promise<void> {

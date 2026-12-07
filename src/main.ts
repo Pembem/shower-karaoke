@@ -7,19 +7,17 @@ import './styles.css';
 import { App } from './app';
 import { LrclibProvider } from './lyrics/lrclib';
 import { MockLyricsProvider } from './lyrics/provider';
-import { MOCK_QUEUE, MOCK_TRACKS } from './mock/library';
+import { MOCK_QUEUE } from './mock/library';
 import { MockSource } from './playback/mock';
 import type { PlaybackSource } from './playback/types';
 import { attachHiddenLongPress, SetupScreen } from './screens/setup';
-import { buildSetFromOrderedTracks, type ShowerSet } from './set';
+import type { Session } from './session';
 import { applyLook, loadSettings, saveSettings } from './settings';
 import { appRoot, beginLogin, completeLoginIfCallback, isLoggedIn, logout, missingScopes } from './spotify/auth';
-import { listPlaylistChoices, loadPlaylistTracks, type SetTrack } from './spotify/playlists';
-import { candidatesFromPlaylist, saveSet, shuffleSet } from './builder/flow';
 import { SpotifySource } from './spotify/source';
-
-const SET_CACHE_KEY = 'sk.set';
-const SET_REFRESH_MS = 10 * 60_000;
+import { idbAll, idbSet } from './util/idb';
+import { computeWrapped } from './wrapped';
+import { WrappedScreen } from './screens/wrapped';
 
 void boot();
 
@@ -32,51 +30,42 @@ async function boot(): Promise<void> {
   const cb = await completeLoginIfCallback().catch((e) => ({ handled: true, error: String(e) }));
   if (cb.handled) {
     history.replaceState(null, '', appRoot());
-    loginMessage = cb.error ?? 'Spotify connected. Now choose your Shower Set playlist.';
+    loginMessage = cb.error ?? 'Spotify connected. Press play on your phone and sing.';
   }
 
   const params = new URLSearchParams(location.search);
   const mock = settings.testMode || params.has('mock');
 
   let source: PlaybackSource;
-  let set: ShowerSet | null;
   let mockSource: MockSource | null = null;
   let speed = 1;
 
   if (mock) {
-    // Demo params: ?mock&slot=1..6 (6 = a non-set track with no lyrics)  &at=<seconds>  &speed=<1..20>
-    const slot = clampInt(params.get('slot'), 1, MOCK_QUEUE.length, 1);
+    // Demo params: ?mock&song=1..6 (6 = a song with no lyrics)  &at=<seconds>  &speed=<1..20>
+    const slot = clampInt(params.get('song') ?? params.get('slot'), 1, MOCK_QUEUE.length, 1);
     const atSec = clampInt(params.get('at'), 0, 3600, 0);
     speed = clampInt(params.get('speed'), 1, 20, 1);
     mockSource = new MockSource({ startIndex: slot - 1, startAtMs: atSec * 1000, speed });
     source = mockSource;
-    set = buildSetFromOrderedTracks(MOCK_TRACKS);
   } else {
     source = new SpotifySource();
-    set = readCachedSet();
   }
+
+  // The shower log lives in IndexedDB; test mode neither reads nor writes it.
+  const logged = mock ? [] : await loadSessions();
+  const openSession = logged.find((x) => x.endedAt === null) ?? null;
+  const pastShowers = logged.filter((x) => x.endedAt !== null);
 
   const app = new App(document.getElementById('app')!, {
     source,
     lyrics: mock ? new MockLyricsProvider() : new LrclibProvider(),
-    set,
     rate: speed,
+    history: pastShowers,
+    openSession,
+    persist: mock ? undefined : (x) => void idbSet('sessions', x.id, x),
   });
 
-  const refreshSet = async (): Promise<ShowerSet | null> => {
-    const id = loadSettings().playlistId;
-    if (mock || !id || !isLoggedIn()) return app.currentSet;
-    try {
-      const tracks = await loadPlaylistTracks(id);
-      writeCachedSet(tracks);
-      app.setSet(buildSetFromOrderedTracks(tracks));
-      if (app.statusText.startsWith('Choose your Shower Set')) app.setStatus('');
-    } catch (e) {
-      console.warn('set refresh failed; keeping cached set', e);
-    }
-    return app.currentSet;
-  };
-
+  const wrapped = new WrappedScreen(() => wrapped.root.remove());
   const setup = new SetupScreen({
     // ?mock in the URL counts as test mode for display purposes.
     settings: () => ({ ...settings, testMode: settings.testMode || mock }),
@@ -91,24 +80,26 @@ async function boot(): Promise<void> {
       logout();
       app.setStatus('Not connected to Spotify — hold the top-left corner for Setup');
     },
-    listPlaylists: listPlaylistChoices,
-    candidates: candidatesFromPlaylist,
-    shuffle: (cs) => shuffleSet(cs, app.recentTrackIds(3)),
-    saveSet,
-    reloadSet: refreshSet,
-    currentSet: () => app.currentSet,
+    showerCount: () => (mock ? 0 : app.sessions.length),
+    exportLog: () => exportLog(app.sessions),
+    openWrapped: () => {
+      wrapped.render(computeWrapped(app.sessions, new Date().getFullYear()));
+      document.getElementById('app')!.append(wrapped.root);
+    },
+    currentSong: () => app.currentSong(),
+    saveSections: (id, o) => app.setSectionOverride(id, o),
     reload: () => location.replace(appRoot()),
   });
   attachHiddenLongPress(() => setup.open());
   // Desktop convenience: S opens Setup, Escape closes it. (The iPad has no keyboard.)
   window.addEventListener('keydown', (e) => {
     if (e.key === 's' && !setup.isOpen) setup.open();
+    else if (e.key === 'Escape' && wrapped.root.isConnected) wrapped.root.remove();
     else if (e.key === 'Escape' && setup.isOpen) setup.close();
   });
 
   if (!mock) {
     if (!isLoggedIn()) app.setStatus('Not connected to Spotify — hold the top-left corner for Setup');
-    else if (!settings.playlistId) app.setStatus('Choose your Shower Set playlist — hold the top-left corner for Setup');
   }
 
   app.start();
@@ -117,17 +108,10 @@ async function boot(): Promise<void> {
   if (loginMessage) setup.open(loginMessage);
   else if (!mock && !isLoggedIn()) setup.open('Welcome. Connect Spotify to get started.');
 
-  if (!mock) {
-    void refreshSet();
-    window.setInterval(() => void refreshSet(), SET_REFRESH_MS);
-    // Waking the iPad is how a shower starts: pick up any set changes made on the phone.
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        void refreshSet();
-        app.pollSoon(0);
-      }
-    });
-  }
+  // Waking the iPad is how a shower starts: check the player straight away.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') app.pollSoon(0);
+  });
 
   // Desktop demo controls for mock mode only (the iPad has no keyboard).
   if (mockSource) {
@@ -152,21 +136,24 @@ async function boot(): Promise<void> {
   }
 }
 
-function readCachedSet(): ShowerSet | null {
-  try {
-    const tracks = JSON.parse(localStorage.getItem(SET_CACHE_KEY) ?? 'null') as SetTrack[] | null;
-    return tracks?.length ? buildSetFromOrderedTracks(tracks) : null;
-  } catch {
-    return null;
-  }
+async function loadSessions(): Promise<Session[]> {
+  const all = (await idbAll<Session>('sessions')) ?? [];
+  return all.filter((x) => x && Array.isArray(x.tracks)).sort((a, b) => a.startedAt - b.startedAt);
 }
 
-function writeCachedSet(tracks: SetTrack[]): void {
-  try {
-    localStorage.setItem(SET_CACHE_KEY, JSON.stringify(tracks));
-  } catch {
-    /* ignore */
-  }
+/** Downloads every logged shower as shower-log-YYYY-MM-DD.json. */
+function exportLog(sessions: Session[]): void {
+  const d = new Date();
+  const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const body = JSON.stringify({ app: 'shower-karaoke', version: 1, exportedAt: d.toISOString(), sessions }, null, 2);
+  const url = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `shower-log-${ymd}.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 function clampInt(v: string | null, lo: number, hi: number, dflt: number): number {

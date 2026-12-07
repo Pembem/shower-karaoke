@@ -1,4 +1,4 @@
-import type { NowPlaying, PlaybackSource } from './types';
+import type { NowPlaying, PlaybackSource, QueueItem } from './types';
 import { MOCK_QUEUE, type MockTrack } from '../mock/library';
 
 /**
@@ -8,7 +8,7 @@ import { MOCK_QUEUE, type MockTrack } from '../mock/library';
  */
 export class MockSource implements PlaybackSource {
   readonly name = 'mock' as const;
-  private queue: readonly MockTrack[];
+  private tracks: readonly MockTrack[];
   private index: number;
   /** Track position at `since` (performance.now()), in track ms. */
   private posMs: number;
@@ -21,8 +21,8 @@ export class MockSource implements PlaybackSource {
     opts: { startIndex?: number; startAtMs?: number; speed?: number; queue?: readonly MockTrack[] } = {},
     private readonly now: () => number = () => performance.now(),
   ) {
-    this.queue = opts.queue ?? MOCK_QUEUE;
-    this.index = Math.min(Math.max(0, opts.startIndex ?? 0), this.queue.length - 1);
+    this.tracks = opts.queue ?? MOCK_QUEUE;
+    this.index = Math.min(Math.max(0, opts.startIndex ?? 0), this.tracks.length - 1);
     this.posMs = opts.startAtMs ?? 0;
     this.since = this.now();
     this.speed = opts.speed ?? 1;
@@ -33,9 +33,9 @@ export class MockSource implements PlaybackSource {
     const t = this.now();
     if (this.playing && !this.stopped) {
       this.posMs += (t - this.since) * this.speed;
-      while (!this.stopped && this.posMs >= this.queue[this.index].durationMs) {
-        this.posMs -= this.queue[this.index].durationMs;
-        if (this.index + 1 >= this.queue.length) {
+      while (!this.stopped && this.posMs >= this.tracks[this.index].durationMs) {
+        this.posMs -= this.tracks[this.index].durationMs;
+        if (this.index + 1 >= this.tracks.length) {
           this.stopped = true;
           this.posMs = 0;
         } else {
@@ -49,7 +49,7 @@ export class MockSource implements PlaybackSource {
   async poll(): Promise<NowPlaying | null> {
     this.advance();
     if (this.stopped) return null;
-    const tr = this.queue[this.index];
+    const tr = this.tracks[this.index];
     // Spotify's reported progress is typically a little stale.
     const lag = 80 + Math.random() * 160;
     return {
@@ -64,6 +64,17 @@ export class MockSource implements PlaybackSource {
       isPlaying: this.playing,
       isLocal: false,
     };
+  }
+
+  async queue(): Promise<QueueItem[]> {
+    this.advance();
+    if (this.stopped) return [];
+    return this.tracks.slice(this.index + 1).map((t) => ({
+      trackId: t.id,
+      title: t.title,
+      artist: t.artist,
+      durationMs: t.durationMs,
+    }));
   }
 
   /** The app's clock must interpolate at the same rate. */
@@ -83,7 +94,7 @@ export class MockSource implements PlaybackSource {
 
   async skip(): Promise<void> {
     this.advance();
-    if (this.index + 1 >= this.queue.length) this.stopped = true;
+    if (this.index + 1 >= this.tracks.length) this.stopped = true;
     else this.index++;
     this.posMs = 0;
   }

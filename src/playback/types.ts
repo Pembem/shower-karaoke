@@ -19,10 +19,20 @@ export interface NowPlaying {
   sampledAt?: number;
 }
 
+/** A song waiting in the player's queue. */
+export interface QueueItem {
+  trackId: string | null;
+  title: string;
+  artist: string;
+  durationMs: number;
+}
+
 export interface PlaybackSource {
   readonly name: 'mock' | 'spotify';
   /** null = nothing playing / no active device. Throws on network/auth trouble. */
   poll(): Promise<NowPlaying | null>;
+  /** What plays after the current item, soonest first. Throws on network/auth trouble. */
+  queue(): Promise<QueueItem[]>;
   restart(): Promise<void>;
   seekBy(deltaMs: number): Promise<void>;
   skip(): Promise<void>;

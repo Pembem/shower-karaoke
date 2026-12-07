@@ -1,29 +1,27 @@
-import { pad2 } from '../config';
-import { timeLeftInSetMs, type ShowerSet } from '../set';
-import { el, mmss, setText } from '../util/format';
+import { sectionIndexAt, type Section } from '../lyrics/sections';
+import { el, setText } from '../util/format';
+import { nextSectionText } from './sectionstrip';
 
-/** Slot label, title, artist and the "left in the set" clock — shared by Singing and By heart. */
+/** Title and artist on the left; the section you're in, big, on the right. */
 export class SongHeader {
   readonly root: HTMLElement;
-  private slotLabel = el('div', 'slot-label');
   private title = el('h1', 'title');
   private artist = el('div', 'artist');
-  private clock = el('div', 'set-clock-big');
-  private clockBox: HTMLElement;
+  private section = el('div', 'hd-section');
+  private sectionNext = el('div', 'hd-section-next');
 
   constructor() {
-    this.clockBox = el('div', 'set-clock', [this.clock, el('div', 'set-clock-label', ['left in the set'])]);
-    this.root = el('header', 'top', [el('div', 'meta', [this.slotLabel, this.title, this.artist]), this.clockBox]);
+    this.root = el('header', 'top', [
+      el('div', 'meta', [this.title, this.artist]),
+      el('div', 'hd-sec', [this.section, this.sectionNext]),
+    ]);
   }
 
-  render(f: { title: string; artist: string; set: ShowerSet | null; slotIndex: number; posMs: number }): void {
+  render(f: { title: string; artist: string; sections: readonly Section[]; posMs: number; durationMs: number }): void {
     setText(this.title, f.title);
     setText(this.artist, f.artist);
-    const inSet = !!f.set && f.slotIndex >= 0;
-    this.root.classList.toggle('no-set', !inSet);
-    if (!inSet || !f.set) return;
-    const slot = f.set.entries[f.slotIndex].slot;
-    setText(this.slotLabel, `${pad2(slot.n)} · ${slot.header}`);
-    setText(this.clock, mmss(timeLeftInSetMs(f.set, f.slotIndex, f.posMs)));
+    const i = f.sections.length ? sectionIndexAt(f.sections, f.posMs) : -1;
+    setText(this.section, i >= 0 ? f.sections[i].name : '');
+    setText(this.sectionNext, i >= 0 ? nextSectionText(f.sections, f.posMs, f.durationMs) : '');
   }
 }

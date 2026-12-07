@@ -1,8 +1,7 @@
-import { CONFIG, pad2, SLOTS } from '../config';
-import type { BuildResult, Candidate, Coverage } from '../builder/build';
-import type { ShowerSet } from '../set';
+import type { CurrentSong } from '../app';
+import { draftFrom, markAt, nudge, remove, rename, type DraftSection } from '../lyrics/edit';
+import { sectionIndexAt, sectionsFromOverride, type SectionOverride } from '../lyrics/sections';
 import { ACCENTS, TEXT_SCALES, type Settings } from '../settings';
-import type { PlaylistChoices, PlaylistSummary } from '../spotify/playlists';
 import { el, mmss } from '../util/format';
 
 export interface SetupHooks {
@@ -13,35 +12,19 @@ export interface SetupHooks {
   missingScopes: () => string[];
   connect: () => void;
   disconnect: () => void;
-  listPlaylists: () => Promise<PlaylistChoices>;
-  /** Re-read the chosen playlist; resolves to the set now in use. */
-  reloadSet: () => Promise<ShowerSet | null>;
-  currentSet: () => ShowerSet | null;
-  /** Builder: songs + lyric coverage for a playlist. */
-  candidates: (playlistId: string, onProgress: (done: number, total: number) => void) => Promise<Candidate[]>;
-  shuffle: (candidates: Candidate[]) => BuildResult;
-  /** Writes the set to "Shower Set" and returns that playlist. */
-  saveSet: (picks: Candidate[]) => Promise<{ id: string; name: string }>;
+  /** Showers logged on this device (not in test mode). */
+  showerCount: () => number;
+  /** Downloads the shower log as JSON. */
+  exportLog: () => void;
+  /** Opens the Shower Wrapped view. */
+  openWrapped: () => void;
+  /** The song playing now (for the section editor). */
+  currentSong: () => CurrentSong | null;
+  /** Saves hand-made sections; null goes back to automatic. */
+  saveSections: (trackId: string, o: SectionOverride | null) => Promise<void>;
   /** Switching mock/Spotify rebuilds everything: simplest is a reload. */
   reload: () => void;
 }
-
-type PlState =
-  | { mode: 'summary' }
-  | { mode: 'loading' }
-  | { mode: 'choose'; choices: PlaylistChoices }
-  | { mode: 'checking'; name: string; done: number; total: number }
-  | { mode: 'preview'; name: string; candidates: Candidate[]; result: BuildResult; choices?: PlaylistChoices }
-  | { mode: 'saving' }
-  | { mode: 'error'; message: string };
-
-const COVERAGE_LABEL: Record<Coverage, string> = {
-  synced: 'synced lyrics',
-  plain: 'plain lyrics only',
-  missing: 'no lyrics',
-  instrumental: 'instrumental',
-  unknown: 'lyrics unchecked',
-};
 
 /**
  * Reached only by holding the top-left corner (the kiosk is locked with
@@ -51,7 +34,9 @@ export class SetupScreen {
   readonly root = el('section', 'setup');
   private body = el('div', 'setup-body');
   private message = '';
-  private pl: PlState = { mode: 'summary' };
+  /** Section editor draft, while editing. */
+  private edit: { song: CurrentSong; draft: DraftSection[] } | null = null;
+  private editTimer = 0;
 
   constructor(private readonly h: SetupHooks) {
     const close = el('button', 'setup-btn setup-close', ['Done']);
@@ -61,13 +46,14 @@ export class SetupScreen {
 
   open(message = ''): void {
     this.message = message;
-    this.pl = { mode: 'summary' };
+    this.edit = null;
     this.render();
     document.getElementById('app')!.append(this.root);
   }
 
   close(): void {
     this.root.remove();
+    this.stopEditTimer();
   }
 
   get isOpen(): boolean {
@@ -88,11 +74,6 @@ export class SetupScreen {
     return el('p', 'setup-note', [text]);
   }
 
-  private setPl(s: PlState): void {
-    this.pl = s;
-    this.render();
-  }
-
   render(): void {
     const s = this.h.settings();
     const parts: HTMLElement[] = [];
@@ -108,7 +89,7 @@ export class SetupScreen {
           'Spotify',
           this.note(
             missing.length
-              ? 'Connected, but this login predates a newer permission (recently played, for the playlist chooser). Reconnect once to add it.'
+              ? 'Connected, but this login is missing a permission the app now needs. Reconnect once to add it.'
               : 'Connected. The login stays on this device and refreshes itself.',
           ),
           el('div', 'setup-row', [
@@ -130,7 +111,30 @@ export class SetupScreen {
       );
     }
 
-    if (!s.testMode && this.h.loggedIn()) parts.push(this.playlistGroup(s));
+    parts.push(this.sectionsGroup());
+
+    // Shower log
+    const n = this.h.showerCount();
+    parts.push(
+      this.group(
+        'Shower log',
+        this.note(
+          s.testMode
+            ? 'Test mode doesn’t log showers.'
+            : n
+              ? `${n} shower${n === 1 ? '' : 's'} logged on this iPad. The log never leaves it unless you export it.`
+              : 'No showers logged yet. Each one is saved on this iPad when the music stops.',
+        ),
+        ...(n && !s.testMode
+          ? [
+              el('div', 'setup-row', [
+                this.button('Shower Wrapped', () => this.h.openWrapped(), 'primary'),
+                this.button('Export as JSON', () => this.h.exportLog()),
+              ]),
+            ]
+          : []),
+      ),
+    );
 
     // Look
     parts.push(
@@ -176,186 +180,103 @@ export class SetupScreen {
     this.body.replaceChildren(...parts);
   }
 
-  // ---------- Shower Set: summary → choose → (use | build → preview → save) ----------
+  // ---------- Sections: fix the verse/chorus labels of the song playing now ----------
 
-  private playlistGroup(s: Settings): HTMLElement {
-    const pl = this.pl;
-    const title = 'Shower Set';
-    switch (pl.mode) {
-      case 'summary': {
-        const set = this.h.currentSet();
-        return this.group(
-          title,
-          this.note(
-            s.playlistName
-              ? `Using “${s.playlistName}”. Its order is the slot order.`
-              : 'No set yet. Pick a playlist to use as-is, or build a 5-song set from one.',
-          ),
-          ...(set?.entries.length ? [this.setRows(set)] : []),
-          el('div', 'setup-row', [
-            this.button('Choose a playlist', () => void this.loadChoices(), 'primary'),
-            ...(s.playlistId ? [this.button('Re-read it', () => void this.h.reloadSet().then(() => this.render()), 'quiet')] : []),
-          ]),
-        );
-      }
-      case 'loading':
-        return this.group(title, this.note('Loading your playlists…'));
-      case 'checking':
-        return this.group(
-          title,
-          this.note(`Checking lyrics for “${pl.name}”: ${pl.done} of ${pl.total} songs…`),
-          this.note('Found lyrics are saved on this device, so these songs will be instant in the shower.'),
-        );
-      case 'saving':
-        return this.group(title, this.note('Saving to your “Shower Set” playlist…'));
-      case 'error':
-        return this.group(title, this.note(pl.message), this.button('Back', () => this.setPl({ mode: 'summary' })));
-      case 'choose':
-        return this.chooser(title, pl.choices);
-      case 'preview':
-        return this.preview(title, pl);
+  private sectionsGroup(): HTMLElement {
+    const title = 'Sections';
+    if (this.edit) return this.sectionEditor(title, this.edit);
+
+    const song = this.h.currentSong();
+    if (!song) {
+      return this.group(title, this.note('Play a song, then open Setup while it plays to fix its verse / chorus labels.'));
     }
-  }
-
-  private setRows(set: ShowerSet): HTMLElement {
-    return el(
-      'div',
-      'setup-set',
-      set.entries.map((e) => el('div', 'setup-set-row', [`${pad2(e.slot.n)} · ${e.slot.short} — ${e.title}`])),
-    );
-  }
-
-  private async loadChoices(): Promise<void> {
-    this.setPl({ mode: 'loading' });
-    try {
-      this.setPl({ mode: 'choose', choices: await this.h.listPlaylists() });
-    } catch (e) {
-      this.setPl({ mode: 'error', message: `Couldn’t load playlists: ${errText(e)}` });
-    }
-  }
-
-  private chooser(title: string, c: PlaylistChoices): HTMLElement {
-    const row = (p: PlaylistSummary) =>
-      el('div', `setup-pl-row${this.h.settings().playlistId === p.id ? ' selected' : ''}`, [
-        el('div', 'setup-pl-name', [el('div', '', [p.name]), el('div', 'setup-pl-count', [`${p.count} song${p.count === 1 ? '' : 's'}`])]),
-        el('div', 'setup-pl-actions', [
-          this.button('Use as my set', () => void this.useAsSet(p)),
-          this.button('Build a set from it', () => void this.buildFrom(p, c)),
-        ]),
-      ]);
-
-    const sections: HTMLElement[] = [];
-    if (c.recent.length) sections.push(el('h3', 'setup-sub', ['Recently played']), ...c.recent.map(row));
-    else if (!c.recentAvailable) sections.push(this.note('Reconnect Spotify (above) to see recently played playlists first.'));
-    if (c.others.length) sections.push(el('h3', 'setup-sub', [c.recent.length ? 'Your other playlists' : 'Your playlists']), ...c.others.map(row));
-    if (!c.recent.length && !c.others.length) sections.push(this.note('You don’t have any playlists of your own yet.'));
-
-    if (c.unreadable.length || c.hiddenRecentCount) {
-      sections.push(
-        el('h3', 'setup-sub', ['Can’t be used']),
-        this.note(
-          'Spotify doesn’t let personal apps read the songs in Daily Mixes, other Spotify-made mixes, or playlists owned by someone else. To use one, select its songs in Spotify and add them to a playlist of your own.',
-        ),
-        ...c.unreadable.map((p) => el('div', 'setup-pl-row unreadable', [el('div', 'setup-pl-name', [p.name])])),
-      );
-      if (c.hiddenRecentCount) {
-        sections.push(
-          this.note(
-            `You also recently played ${c.hiddenRecentCount} Spotify-made playlist${c.hiddenRecentCount === 1 ? '' : 's'} (like Daily Mixes) that Spotify won’t even name for this app.`,
-          ),
-        );
-      }
-    }
-
-    return this.group(title, ...sections, this.button('Back', () => this.setPl({ mode: 'summary' }), 'quiet'));
-  }
-
-  private async useAsSet(p: PlaylistSummary): Promise<void> {
-    this.h.save({ playlistId: p.id, playlistName: p.name });
-    this.setPl({ mode: 'loading' });
-    await this.h.reloadSet();
-    this.message = p.count > SLOTS.length ? `“${p.name}” has ${p.count} songs; only the first ${SLOTS.length} are the set.` : '';
-    this.setPl({ mode: 'summary' });
-  }
-
-  private async buildFrom(p: PlaylistSummary, choices: PlaylistChoices): Promise<void> {
-    this.setPl({ mode: 'checking', name: p.name, done: 0, total: p.count });
-    try {
-      const candidates = await this.h.candidates(p.id, (done, total) => {
-        if (this.pl.mode === 'checking') this.setPl({ mode: 'checking', name: p.name, done, total });
-      });
-      this.setPl({ mode: 'preview', name: p.name, candidates, result: this.h.shuffle(candidates), choices });
-    } catch (e) {
-      this.setPl({ mode: 'error', message: `Couldn’t read “${p.name}”: ${errText(e)}` });
-    }
-  }
-
-  private preview(title: string, pl: Extract<PlState, { mode: 'preview' }>): HTMLElement {
-    const counts = countCoverage(pl.candidates);
-    const coverageNote = this.note(
-      `“${pl.name}”: ${pl.candidates.length} songs — ${counts.synced} with synced lyrics, ${counts.plain} plain only, ${counts.missing + counts.unknown} without, ${counts.instrumental} instrumental.`,
-    );
-    const back = this.button('Back to playlists', () =>
-      pl.choices ? this.setPl({ mode: 'choose', choices: pl.choices }) : this.setPl({ mode: 'summary' }), 'quiet');
-
-    if (!pl.result.ok) return this.group(title, coverageNote, this.note(pl.result.reason), back);
-
-    const set = pl.result.set;
-    const delta = set.totalMs - CONFIG.targetSetMs;
-    const notes: string[] = [];
-    if (set.guessedByHeart)
-      notes.push('Slot 3 is a guess: no songs are tagged “by heart” yet (tagging comes with the set builder page). Pick one you know without lyrics, or shuffle.');
-    if (set.reusedRecent) notes.push('Not enough fresh songs, so some from recent showers are back.');
-
+    const state = song.overridden
+      ? 'Using the sections you set.'
+      : song.sections.length
+        ? 'Guessed from the lyrics.'
+        : 'No synced lyrics, so no sections yet — you can mark them yourself as it plays.';
     return this.group(
       title,
-      coverageNote,
-      el(
-        'div',
-        'setup-preview',
-        set.picks.map((c, i) =>
-          el('div', 'setup-preview-row', [
-            el('div', 'setup-preview-slot', [`${pad2(SLOTS[i].n)} · ${SLOTS[i].short}`]),
-            el('div', 'setup-preview-title', [`${c.title} — ${c.artist}`]),
-            el('div', 'setup-preview-meta', [`${mmss(c.durationMs)} · ${COVERAGE_LABEL[c.coverage]}`]),
-          ]),
-        ),
-      ),
-      this.note(
-        `Total ${mmss(set.totalMs)} — ${Math.abs(delta) < 10_000 ? 'right on' : `${mmss(Math.abs(delta))} ${delta > 0 ? 'over' : 'under'}`} the ${mmss(CONFIG.targetSetMs)} target.`,
-      ),
-      ...notes.map((n) => this.note(n)),
-      el('div', 'setup-row', [
-        this.button('Save as “Shower Set”', () => void this.save(set.picks), 'primary'),
-        this.button('Shuffle again', () => this.setPl({ ...pl, result: this.h.shuffle(pl.candidates) })),
-        back,
-      ]),
-      this.note('Saving replaces the songs in your private “Shower Set” playlist (it’s created if you don’t have one). Start that playlist on your phone to shower.'),
+      this.note(`${song.title} — ${song.artist}. ${state}`),
+      ...(song.sections.length
+        ? [el('div', 'setup-chips', song.sections.map((x) => el('span', 'setup-chip', [`${x.name} ${mmss(x.start)}`])))]
+        : []),
+      this.button('Fix sections', () => {
+        this.edit = { song, draft: draftFrom(song.sections) };
+        this.render();
+      }, 'primary'),
     );
   }
 
-  private async save(picks: Candidate[]): Promise<void> {
-    this.setPl({ mode: 'saving' });
-    try {
-      const pl = await this.h.saveSet(picks);
-      this.h.save({ playlistId: pl.id, playlistName: pl.name });
-      await this.h.reloadSet();
-      this.message = `Saved. Start “${pl.name}” on your phone from the first song.`;
-      this.setPl({ mode: 'summary' });
-    } catch (e) {
-      this.setPl({ mode: 'error', message: `Couldn’t save the set: ${errText(e)}` });
-    }
+  private sectionEditor(title: string, e: { song: CurrentSong; draft: DraftSection[] }): HTMLElement {
+    const set = (draft: DraftSection[]) => {
+      e.draft = draft;
+      this.render();
+    };
+    const dur = e.song.durationMs;
+    const rows = e.draft.map((x, i) =>
+      el('div', 'setup-sec-row', [
+        el('span', 'setup-sec-time', [mmss(x.startMs)]),
+        this.button(x.name, () => set(rename(e.draft, i)), 'setup-sec-name'),
+        this.button('−1s', () => set(nudge(e.draft, i, -1000, dur)), 'small'),
+        this.button('+1s', () => set(nudge(e.draft, i, 1000, dur)), 'small'),
+        this.button('Remove', () => set(remove(e.draft, i)), 'small quiet'),
+      ]),
+    );
+    const mark = this.button('Mark a new section here', () => set(markAt(e.draft, this.livePos(e))), 'primary');
+    const g = this.group(
+      title,
+      this.note(
+        `${e.song.title}. Tap a name to change it (Intro → Verse → Pre-chorus → Chorus → Bridge → Break → Outro); verses number themselves. Keep the song playing and tap “Mark” when a new part starts.`,
+      ),
+      el('div', 'setup-sec-list', rows.length ? rows : [this.note('No sections yet.')]),
+      mark,
+      el('div', 'setup-row', [
+        this.button('Save', () => void this.saveEdit(e, e.draft), 'primary'),
+        this.button('Cancel', () => {
+          this.edit = null;
+          this.render();
+        }, 'quiet'),
+        ...(e.song.overridden
+          ? [this.button(e.song.canDetect ? 'Back to automatic' : 'Clear my sections', () => void this.saveEdit(e, null), 'quiet')]
+          : []),
+      ]),
+    );
+    // Live: the Mark button shows the time it would mark, and the row you're in is lit.
+    this.stopEditTimer();
+    const tick = () => {
+      if (!this.isOpen) return this.stopEditTimer();
+      const pos = this.livePos(e);
+      mark.textContent = `Mark a new section here (${mmss(pos)})`;
+      const cur = sectionIndexAt(sectionsFromOverride({ sections: e.draft }, dur), pos);
+      rows.forEach((r, k) => r.classList.toggle('current', k === cur));
+    };
+    tick();
+    this.editTimer = window.setInterval(tick, 500);
+    return g;
   }
-}
 
-function countCoverage(cs: Candidate[]): Record<Coverage, number> {
-  const r: Record<Coverage, number> = { synced: 0, plain: 0, missing: 0, instrumental: 0, unknown: 0 };
-  for (const c of cs) r[c.coverage]++;
-  return r;
-}
+  private livePos(e: { song: CurrentSong }): number {
+    const now = this.h.currentSong();
+    return now && now.trackId === e.song.trackId ? now.posMs : e.song.posMs;
+  }
 
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  private async saveEdit(e: { song: CurrentSong }, draft: DraftSection[] | null): Promise<void> {
+    try {
+      await this.h.saveSections(e.song.trackId, draft ? { sections: draft } : null);
+      this.message = draft ? `Saved sections for ${e.song.title}.` : `${e.song.title} is back to guessed sections.`;
+    } catch (err) {
+      this.message = `Couldn’t save: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    this.edit = null;
+    this.stopEditTimer();
+    this.render();
+  }
+
+  private stopEditTimer(): void {
+    clearInterval(this.editTimer);
+    this.editTimer = 0;
+  }
 }
 
 /**

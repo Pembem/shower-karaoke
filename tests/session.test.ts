@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeTally, describeDelta, startOfWeek, streaks, type Session } from '../src/session';
+import { computeTally, startOfWeek, streaks, type Session } from '../src/session';
 
 const at = (y: number, m: number, d: number, h = 8) => new Date(y, m - 1, d, h).getTime();
 
@@ -8,9 +8,9 @@ function session(start: number, songs: [string, 'completed' | 'skipped', number?
     id: String(start),
     startedAt: start,
     endedAt: start + minutes * 60_000,
-    completedSet: true,
-    tracks: songs.map(([id, outcome, restarts = 0], i) => ({
-      trackId: id, title: id.toUpperCase(), artist: 'A', slot: i + 1, startedAt: start, endedAt: start, outcome, restarts,
+    updatedAt: start + minutes * 60_000,
+    tracks: songs.map(([id, outcome, restarts = 0]) => ({
+      trackId: id, title: id.toUpperCase(), artist: 'A', startedAt: start, endedAt: start, outcome, restarts,
     })),
   };
 }
@@ -43,9 +43,10 @@ describe('computeTally', () => {
     const mon = session(at(2026, 12, 7), [['a', 'completed'], ['b', 'completed'], ['c', 'skipped']]);
     const tue = session(at(2026, 12, 8), [['b', 'completed'], ['d', 'completed']]);
     const now = session(today, [['a', 'completed'], ['b', 'completed', 2], ['e', 'completed', 1]], 14 + 52 / 60);
-    const t = computeTally(now, [prevMonth, mon, tue, now], 14 * 60_000, now.endedAt!);
+    const t = computeTally(now, [prevMonth, mon, tue, now], now.endedAt!);
     expect(t.songs).toBe(3);
-    expect(Math.round(t.deltaMs / 1000)).toBe(52);
+    expect(t.skipped).toBe(0);
+    expect(Math.round(t.durationMs / 1000)).toBe(14 * 60 + 52);
     expect(t.retakes).toBe(3);
     expect(t.retakeSong).toBe('B');
     expect(t.streakDays).toBe(3);
@@ -60,15 +61,7 @@ describe('computeTally', () => {
 
   it('works for the very first shower', () => {
     const s = session(at(2026, 12, 7), [['a', 'completed']], 3);
-    const t = computeTally(s, [], 14 * 60_000, s.endedAt!);
+    const t = computeTally(s, [], s.endedAt!);
     expect(t).toMatchObject({ songs: 1, streakDays: 1, longestStreakDays: 1, songsThisWeek: 1, retakes: 0, retakeSong: null });
-  });
-});
-
-describe('describeDelta', () => {
-  it('phrases over / under / on target', () => {
-    expect(describeDelta(52_000)).toBe('52 seconds over target.');
-    expect(describeDelta(-70_000)).toBe('1:10 under target.');
-    expect(describeDelta(4000)).toBe('Right on target.');
   });
 });

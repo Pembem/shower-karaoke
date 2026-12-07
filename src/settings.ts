@@ -7,8 +7,6 @@ import { TOKENS } from './config';
 export interface Settings {
   /** Use the fake player + invented songs instead of Spotify. */
   testMode: boolean;
-  playlistId: string | null;
-  playlistName: string | null;
   accent: string;
   /** Lyric text scale: 0.9 / 1 / 1.12. */
   textScale: number;
@@ -22,7 +20,7 @@ export const TEXT_SCALES = [
 ] as const;
 
 const KEY = 'sk.settings';
-const DEFAULTS: Settings = { testMode: false, playlistId: null, playlistName: null, accent: TOKENS.accent, textScale: 1 };
+const DEFAULTS: Settings = { testMode: false, accent: TOKENS.accent, textScale: 1 };
 
 export function loadSettings(): Settings {
   try {

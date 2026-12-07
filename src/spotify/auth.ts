@@ -12,13 +12,6 @@ export const SCOPES = [
   'user-read-currently-playing',
   'user-read-playback-state',
   'user-modify-playback-state',
-  'playlist-read-private',
-  'playlist-modify-private',
-  // Not in the original list: the set builder (milestone 5) pulls top tracks and saved songs.
-  'user-top-read',
-  'user-library-read',
-  // Orders the playlist chooser by what you've played lately.
-  'user-read-recently-played',
 ].join(' ');
 
 const TOKENS_KEY = 'sk.spotify.tokens';

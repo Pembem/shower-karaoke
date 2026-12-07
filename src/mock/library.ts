@@ -20,10 +20,7 @@ export interface MockTrack {
 
 export const MOCK_TRACKS: readonly MockTrack[] = tracks;
 
-/**
- * Plays after the set, like Spotify autoplay: not in the set and has no lyrics,
- * so it exercises the out-of-set and no-lyrics fallbacks.
- */
+/** Last in the mock queue: has no lyrics, so it exercises the no-lyrics fallback. */
 export const MOCK_EXTRA: MockTrack = {
   id: 'mock-no-lyrics',
   file: '',
