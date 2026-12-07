@@ -19,6 +19,11 @@ import { idbAll, idbSet } from './util/idb';
 import { computeWrapped } from './wrapped';
 import { WrappedScreen } from './screens/wrapped';
 
+// iOS ignores user-scalable=no; a pinch on the kiosk (or by water) shouldn't zoom it.
+for (const ev of ['gesturestart', 'gesturechange'] as const) {
+  document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+}
+
 void boot();
 
 async function boot(): Promise<void> {

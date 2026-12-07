@@ -25,7 +25,7 @@ Two big, quiet corners at the bottom — the only touch targets in the shower:
 - **Restart** (bottom left): tap to go back to the start (counts as a retake); hold to go back 10 s, again every second you keep holding.
 - **Skip** (bottom right): tap for the next song.
 
-Built to ignore water: touches shorter than 0.15 s, two-contact smears, sliding drips and a second press within 3 s are all ignored. Controls need Spotify Premium.
+Built to ignore water: touches shorter than 0.07 s, two-contact smears, sliding drips and a second press within 2 s are all ignored. Controls need Spotify Premium.
 
 ### Setup
 

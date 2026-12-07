@@ -5,16 +5,19 @@ const skip = () => new PressInterpreter();
 const restart = () => new PressInterpreter({ holdMs: 700, repeatMs: 1000 });
 
 describe('PressInterpreter — taps', () => {
-  it('a deliberate tap fires', () => {
+  it('a deliberate tap fires, including a quick finger tap', () => {
     const p = skip();
     p.down(1, 0, 10, 10);
     expect(p.up(1, 300)).toEqual(['tap']);
+    const q = skip();
+    q.down(1, 0, 10, 10);
+    expect(q.up(1, 90)).toEqual(['tap']);
   });
 
   it('a droplet-length touch is ignored', () => {
     const p = skip();
     p.down(1, 0, 10, 10);
-    expect(p.up(1, 80)).toEqual([]);
+    expect(p.up(1, 40)).toEqual([]);
   });
 
   it('a very long touch (water sheet) is ignored', () => {
@@ -51,14 +54,14 @@ describe('PressInterpreter — taps', () => {
     expect(p.up(1, 200)).toEqual(['tap']);
     p.down(2, 1000, 0, 0);
     expect(p.up(2, 1300)).toEqual([]);
-    p.down(3, 3500, 0, 0);
-    expect(p.up(3, 3800)).toEqual(['tap']);
+    p.down(3, 2500, 0, 0);
+    expect(p.up(3, 2800)).toEqual(['tap']);
   });
 
   it('ignored presses do not start a cooldown', () => {
     const p = skip();
     p.down(1, 0, 0, 0);
-    p.up(1, 50);
+    p.up(1, 30);
     p.down(2, 200, 0, 0);
     expect(p.up(2, 500)).toEqual(['tap']);
   });
@@ -91,9 +94,9 @@ describe('PressInterpreter — hold', () => {
   it('a hold that started in cooldown does nothing', () => {
     const p = restart();
     p.down(1, 0, 0, 0);
-    p.up(1, 200); // tap → cooldown until 3200
+    p.up(1, 200); // tap → cooldown until 2200
     p.down(2, 1000, 0, 0);
-    expect(p.tick(2500)).toEqual([]);
-    expect(p.up(2, 2600)).toEqual([]);
+    expect(p.tick(2100)).toEqual([]);
+    expect(p.up(2, 2150)).toEqual([]);
   });
 });

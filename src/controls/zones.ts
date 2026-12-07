@@ -74,7 +74,7 @@ export class TouchControls {
       } catch {
         /* fine */
       }
-      p.down(e.pointerId, e.timeStamp, e.clientX, e.clientY);
+      p.down(e.pointerId, performance.now(), e.clientX, e.clientY);
       sync();
       if (!ticker && p.o.holdMs) {
         ticker = window.setInterval(() => {
@@ -88,7 +88,7 @@ export class TouchControls {
       sync();
     });
     z.addEventListener('pointerup', (e) => {
-      fire(p.up(e.pointerId, e.timeStamp));
+      fire(p.up(e.pointerId, performance.now()));
       sync();
       if (!p.pressing) stopTicker();
     });

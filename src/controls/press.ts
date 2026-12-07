@@ -2,7 +2,7 @@
  * Turns raw pointer events on a touch zone into deliberate actions, rejecting
  * what water does to a touchscreen:
  *
- *  - too short (a droplet hitting the glass)            → ignored
+ *  - too short (a droplet hitting the glass, <70ms)     → ignored
  *  - too long without a hold action (a sheet of water)  → ignored
  *  - a second finger/contact during the press (smear)   → whole press cancelled
  *  - sliding more than a little (a running drip)        → cancelled
@@ -26,11 +26,11 @@ export interface PressOptions {
 }
 
 export const PRESS_DEFAULTS: PressOptions = {
-  minPressMs: 150,
+  minPressMs: 70,
   maxTapMs: 1500,
   holdMs: 0,
   repeatMs: 1000,
-  cooldownMs: 3000,
+  cooldownMs: 2000,
   moveTolerancePx: 40,
 };
 
