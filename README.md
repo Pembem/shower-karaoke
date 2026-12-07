@@ -31,7 +31,7 @@ Built to ignore water: touches shorter than 0.15 s, two-contact smears, sliding 
 
 Hold the **top-left corner for 2 seconds**. (On a computer, press **S**; **Escape** closes it.)
 
-- **Spotify** — connect / reconnect / disconnect.
+- **Spotify** — connect / reconnect / disconnect, and copy or paste a login between devices.
 - **Sections** — fix the playing song's labels: tap a name to cycle it (verses number themselves), nudge starts by a second, remove, or *Mark a new section here* as the song plays. *Back to automatic* undoes it.
 - **Shower log** — *Shower Wrapped* (your year: showers, songs, top songs and artists, longest streak, favourite day, most retaken, longest shower) and *Export as JSON* (`shower-log-YYYY-MM-DD.json`).
 - **Accent colour**, **Lyrics size**, **Test mode** (invented demo songs on a fake player; nothing is logged).
@@ -44,6 +44,12 @@ Tested target: iPad Pro 9.7″, iPadOS 16, landscape (1024 × 768).
 2. Setup opens on first run: tap **Connect Spotify**, sign in, and you're sent back to the app.
    - Home Screen apps keep their own storage, separate from Safari, so sign in from the Home Screen app itself.
    - If the sign-in page doesn't return you to the app, use it in a Safari tab instead (Safari shows its toolbar, but everything else works the same).
+   - **If Spotify's sign-in won't work on the iPad at all** (for example, its emailed code page keeps reloading), sign in on another device and move the login across:
+     1. On your Mac or iPhone, open https://pembem.github.io/shower-karaoke/, connect Spotify, then open Setup (press **S** on a Mac) and tap **Copy login for another device → Copy and sign out here**.
+     2. On the iPad, in Setup, tap **Paste login** (or press and hold in the box, tap Paste, then **Use the login in the box**). Apple's Universal Clipboard carries it between your devices.
+     3. Copy something else afterwards so the login doesn't stay on the clipboard. The copied text controls your Spotify playback through this app, so paste it nowhere else.
+
+     The other device signs out as it copies: Spotify replaces the login every time it refreshes, so two devices sharing one would keep knocking each other out.
 3. **Keep the screen on.** iPadOS 16 doesn't let Home Screen web apps hold the screen awake (that arrived in iPadOS 18.4), so set **Settings → Display & Brightness → Auto-Lock → Never** while it's mounted and powered. The app dims itself to a static clock when idle.
 4. **Lock it to the app** (recommended): **Settings → Accessibility → Guided Access → On**, then triple-click the top button inside the app and tap **Start**. Touch stays on, so the corners work; nothing else on the iPad can be opened by a stray drop.
 5. Press play on your phone. That's it.

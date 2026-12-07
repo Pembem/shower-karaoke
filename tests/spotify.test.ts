@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appRoot, codeChallenge, redirectUri } from '../src/spotify/auth';
+import { appRoot, codeChallenge, decodeLoginTransfer, encodeLoginTransfer, redirectUri } from '../src/spotify/auth';
 import { parseCurrentlyPlaying, parseQueue } from '../src/spotify/source';
 
 describe('parseCurrentlyPlaying', () => {
@@ -81,5 +81,25 @@ describe('parseQueue', () => {
   it('is empty for nothing queued', () => {
     expect(parseQueue(null)).toEqual([]);
     expect(parseQueue({ queue: [] })).toEqual([]);
+  });
+});
+
+describe('login transfer', () => {
+  const t = { refreshToken: 'AQB-abc_123.xyz/+=', scope: 'user-read-playback-state user-modify-playback-state' };
+
+  it('round-trips', () => {
+    const text = encodeLoginTransfer(t);
+    expect(text).toMatch(/^SKLOGIN1\.[A-Za-z0-9_-]+$/);
+    expect(decodeLoginTransfer(text)).toEqual(t);
+  });
+
+  it('finds it inside pasted text with spaces and line breaks around it', () => {
+    expect(decodeLoginTransfer(`  \n${encodeLoginTransfer(t)}\n `)).toEqual(t);
+  });
+
+  it('rejects anything else', () => {
+    expect(decodeLoginTransfer('hello')).toBeNull();
+    expect(decodeLoginTransfer('SKLOGIN1.!!!')).toBeNull();
+    expect(decodeLoginTransfer('SKLOGIN1.' + btoa('{"s":"x"}'))).toBeNull(); // no token
   });
 });

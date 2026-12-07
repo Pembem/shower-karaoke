@@ -13,7 +13,7 @@ import type { PlaybackSource } from './playback/types';
 import { attachHiddenLongPress, SetupScreen } from './screens/setup';
 import type { Session } from './session';
 import { applyLook, loadSettings, saveSettings } from './settings';
-import { appRoot, beginLogin, completeLoginIfCallback, isLoggedIn, logout, missingScopes } from './spotify/auth';
+import { appRoot, beginLogin, completeLoginIfCallback, exportLogin, importLogin, isLoggedIn, logout, missingScopes } from './spotify/auth';
 import { SpotifySource } from './spotify/source';
 import { idbAll, idbSet } from './util/idb';
 import { computeWrapped } from './wrapped';
@@ -79,6 +79,12 @@ async function boot(): Promise<void> {
     disconnect: () => {
       logout();
       app.setStatus('Not connected to Spotify — hold the top-left corner for Setup');
+    },
+    exportLogin,
+    importLogin: async (text) => {
+      await importLogin(text);
+      app.setStatus('');
+      app.resume();
     },
     showerCount: () => (mock ? 0 : app.sessions.length),
     exportLog: () => exportLog(app.sessions),

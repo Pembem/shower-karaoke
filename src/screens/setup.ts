@@ -12,6 +12,10 @@ export interface SetupHooks {
   missingScopes: () => string[];
   connect: () => void;
   disconnect: () => void;
+  /** This device's login as copyable text (null if signed out). */
+  exportLogin: () => string | null;
+  /** Takes over a login pasted from another device; rejects with a readable message. */
+  importLogin: (text: string) => Promise<void>;
   /** Showers logged on this device (not in test mode). */
   showerCount: () => number;
   /** Downloads the shower log as JSON. */
@@ -37,6 +41,9 @@ export class SetupScreen {
   /** Section editor draft, while editing. */
   private edit: { song: CurrentSong; draft: DraftSection[] } | null = null;
   private editTimer = 0;
+  /** Moving the login to another device: 'confirm' → (clipboard failed) 'manual'. */
+  private transfer: { mode: 'confirm' } | { mode: 'manual'; text: string } | null = null;
+  private importing = false;
 
   constructor(private readonly h: SetupHooks) {
     const close = el('button', 'setup-btn setup-close', ['Done']);
@@ -47,6 +54,7 @@ export class SetupScreen {
   open(message = ''): void {
     this.message = message;
     this.edit = null;
+    this.transfer = null;
     this.render();
     document.getElementById('app')!.append(this.root);
   }
@@ -94,19 +102,39 @@ export class SetupScreen {
           ),
           el('div', 'setup-row', [
             ...(missing.length ? [this.button('Reconnect Spotify', () => this.h.connect(), 'primary')] : []),
+            this.button('Copy login for another device', () => {
+              this.transfer = { mode: 'confirm' };
+              this.render();
+            }),
             this.button('Disconnect Spotify', () => {
               this.h.disconnect();
               this.render();
             }, 'quiet'),
           ]),
+          ...this.transferPanel(),
         ),
       );
     } else {
+      const field = el('textarea', 'setup-paste');
+      field.placeholder = 'Or press and hold here, then Paste';
+      field.rows = 2;
+      field.setAttribute('autocapitalize', 'off');
+      field.setAttribute('autocorrect', 'off');
+      field.spellcheck = false;
       parts.push(
         this.group(
           'Spotify',
           this.note('Not connected. You’ll sign in on Spotify’s page and come straight back.'),
           this.button('Connect Spotify', () => this.h.connect(), 'primary'),
+          el('h3', 'setup-sub', ['Sign-in not working here?']),
+          this.note(
+            'Sign in on your Mac or iPhone instead: open this same page there, connect Spotify, then in Setup tap “Copy login for another device”. Then paste it here.',
+          ),
+          el('div', 'setup-row', [
+            this.button(this.importing ? 'Checking…' : 'Paste login', () => void this.pasteFromClipboard(field)),
+          ]),
+          field,
+          this.button('Use the login in the box', () => void this.useLogin(field.value), 'quiet'),
         ),
       );
     }
@@ -178,6 +206,93 @@ export class SetupScreen {
     );
 
     this.body.replaceChildren(...parts);
+  }
+
+  // ---------- Moving the login between devices ----------
+
+  private transferPanel(): HTMLElement[] {
+    const t = this.transfer;
+    if (!t) return [];
+    const cancel = this.button('Cancel', () => {
+      this.transfer = null;
+      this.render();
+    }, 'quiet');
+    if (t.mode === 'confirm') {
+      return [
+        el('div', 'setup-callout', [
+          this.note(
+            'This copies your Spotify login so you can paste it into Setup on the iPad, and signs this device out (two devices can’t share one login — they’d keep knocking each other out). The copied text unlocks your Spotify playback for this app: paste it only into Shower Karaoke.',
+          ),
+          el('div', 'setup-row', [this.button('Copy and sign out here', () => void this.copyLogin(), 'primary'), cancel]),
+        ]),
+      ];
+    }
+    // Clipboard refused: show it to copy by hand.
+    const box = el('textarea', 'setup-paste');
+    box.readOnly = true;
+    box.rows = 3;
+    box.value = t.text;
+    return [
+      el('div', 'setup-callout', [
+        this.note('Couldn’t copy automatically. Select all of this and copy it, then tap “Done, sign out here”.'),
+        box,
+        el('div', 'setup-row', [
+          this.button('Done, sign out here', () => this.finishCopy(), 'primary'),
+          cancel,
+        ]),
+      ]),
+    ];
+  }
+
+  private async copyLogin(): Promise<void> {
+    const text = this.h.exportLogin();
+    if (!text) {
+      this.transfer = null;
+      this.message = 'This device isn’t signed in any more.';
+      return this.render();
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      this.transfer = { mode: 'manual', text };
+      return this.render();
+    }
+    this.finishCopy();
+  }
+
+  private finishCopy(): void {
+    this.transfer = null;
+    this.h.disconnect();
+    this.message =
+      'Login copied, and this device is signed out. On the iPad: hold the top-left corner for Setup, then tap “Paste login”. Afterwards, copy something else here so the login doesn’t sit on the clipboard.';
+    this.render();
+  }
+
+  private async pasteFromClipboard(field: HTMLTextAreaElement): Promise<void> {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      this.message = 'Couldn’t read the clipboard. Press and hold in the box, tap Paste, then “Use the login in the box”.';
+      this.render();
+      field.focus();
+      return;
+    }
+    await this.useLogin(text);
+  }
+
+  private async useLogin(text: string): Promise<void> {
+    if (this.importing) return;
+    this.importing = true;
+    this.render();
+    try {
+      await this.h.importLogin(text);
+      this.message = 'Spotify connected. Press play on your phone and sing.';
+    } catch (e) {
+      this.message = e instanceof Error ? e.message : String(e);
+    }
+    this.importing = false;
+    this.render();
   }
 
   // ---------- Sections: fix the verse/chorus labels of the song playing now ----------

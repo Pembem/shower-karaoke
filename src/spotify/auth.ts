@@ -80,6 +80,55 @@ export function logout(): void {
   writeTokens(null);
 }
 
+// ---------- Moving a login to another device (copy on one, paste on the other) ----------
+
+const TRANSFER_PREFIX = 'SKLOGIN1.';
+
+/** Pure: the text that carries a login between devices. */
+export function encodeLoginTransfer(t: { refreshToken: string; scope: string }): string {
+  const json = JSON.stringify({ r: t.refreshToken, s: t.scope });
+  return TRANSFER_PREFIX + base64url(new TextEncoder().encode(json));
+}
+
+/** Pure: finds and decodes a transfer in pasted text (extra spaces or words around it are fine). */
+export function decodeLoginTransfer(text: string): { refreshToken: string; scope: string } | null {
+  const m = text.match(/SKLOGIN1\.([A-Za-z0-9_-]+)/);
+  if (!m) return null;
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+    const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))) as { r?: unknown; s?: unknown };
+    if (typeof j.r !== 'string' || !j.r) return null;
+    return { refreshToken: j.r, scope: typeof j.s === 'string' ? j.s : '' };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * This device's login as transfer text, or null if not logged in. The caller
+ * signs this device out afterwards: Spotify rotates the login on every
+ * refresh, so two devices sharing one would knock each other out.
+ */
+export function exportLogin(): string | null {
+  const t = readTokens();
+  return t?.refreshToken ? encodeLoginTransfer(t) : null;
+}
+
+/** Takes over a login copied from another device. Throws a readable Error if it can't. */
+export async function importLogin(text: string): Promise<void> {
+  const d = decodeLoginTransfer(text);
+  if (!d) throw new Error('That isn’t a Shower Karaoke login. Copy it again on the other device.');
+  try {
+    await refresh({ accessToken: '', refreshToken: d.refreshToken, expiresAt: 0, scope: d.scope });
+  } catch (e) {
+    if (e instanceof AuthError && e.needsLogin) {
+      throw new Error('That login has expired or was already used. Copy a fresh one on the other device.');
+    }
+    throw new Error('Couldn’t reach Spotify to check the login. Try again in a moment.');
+  }
+}
+
 // ---------- PKCE ----------
 
 function base64url(bytes: Uint8Array): string {

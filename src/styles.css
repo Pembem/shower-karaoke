@@ -864,6 +864,35 @@ body {
   min-width: 160px;
   text-align: center;
 }
+.setup-sub {
+  margin: 8px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.setup-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border-radius: 16px;
+  border: 2px solid var(--accent);
+}
+.setup-paste {
+  width: 100%;
+  padding: 16px;
+  border-radius: 14px;
+  border: 2px solid var(--divider);
+  background: var(--bg);
+  color: var(--text);
+  font: 18px ui-monospace, Menlo, monospace;
+  word-break: break-all;
+  resize: none;
+  /* The kiosk blocks selection everywhere else; pasting needs it here. */
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+  touch-action: auto;
+}
 .setup-btn.small {
   min-width: 110px;
   padding: 0 18px;
