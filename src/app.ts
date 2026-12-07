@@ -191,7 +191,7 @@ export class App {
         // Refresh token revoked/expired: only a new login helps. Stop polling.
         this.authLost = true;
         this.np = null;
-        this.status = 'Spotify needs reconnecting — hold the top-left corner for Setup';
+        this.status = 'Spotify needs reconnecting — tap the gear (top left) for Setup';
         this.director.observe({ np: null, now: Date.now() });
         return;
       }

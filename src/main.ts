@@ -10,7 +10,7 @@ import { MockLyricsProvider } from './lyrics/provider';
 import { MOCK_QUEUE } from './mock/library';
 import { MockSource } from './playback/mock';
 import type { PlaybackSource } from './playback/types';
-import { attachHiddenLongPress, SetupScreen } from './screens/setup';
+import { attachSetupButton, SetupScreen } from './screens/setup';
 import type { Session } from './session';
 import { applyLook, loadSettings, saveSettings } from './settings';
 import { appRoot, beginLogin, completeLoginIfCallback, exportLogin, importLogin, isLoggedIn, logout, missingScopes } from './spotify/auth';
@@ -83,7 +83,7 @@ async function boot(): Promise<void> {
     connect: () => void beginLogin(),
     disconnect: () => {
       logout();
-      app.setStatus('Not connected to Spotify — hold the top-left corner for Setup');
+      app.setStatus('Not connected to Spotify — tap the gear (top left) for Setup');
     },
     exportLogin,
     importLogin: async (text) => {
@@ -101,7 +101,7 @@ async function boot(): Promise<void> {
     saveSections: (id, o) => app.setSectionOverride(id, o),
     reload: () => location.replace(appRoot()),
   });
-  attachHiddenLongPress(() => setup.open());
+  attachSetupButton(() => setup.open());
   // Desktop convenience: S opens Setup, Escape closes it. (The iPad has no keyboard.)
   window.addEventListener('keydown', (e) => {
     if (e.key === 's' && !setup.isOpen) setup.open();
@@ -110,7 +110,7 @@ async function boot(): Promise<void> {
   });
 
   if (!mock) {
-    if (!isLoggedIn()) app.setStatus('Not connected to Spotify — hold the top-left corner for Setup');
+    if (!isLoggedIn()) app.setStatus('Not connected to Spotify — tap the gear (top left) for Setup');
   }
 
   app.start();

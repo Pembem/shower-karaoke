@@ -774,15 +774,28 @@ body {
 
 /* ---------- Hidden corner + Setup ---------- */
 
-.secret-corner {
-  /* The window's corner, not the letterboxed stage's. */
+.setup-gear {
+  /* The window's corner, not the letterboxed stage's; a big target, a small icon. */
   position: fixed;
   top: 0;
   left: 0;
-  width: 140px;
-  height: 140px;
+  width: 96px;
+  height: 96px;
+  padding: 14px;
   z-index: 10;
+  color: var(--muted);
+  opacity: 0.55;
   touch-action: none;
+  cursor: pointer;
+}
+.setup-gear svg {
+  display: block;
+  width: 30px;
+  height: 30px;
+}
+.setup-gear.pressing {
+  color: var(--text);
+  opacity: 1;
 }
 
 .setup {

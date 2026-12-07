@@ -1,5 +1,5 @@
 /**
- * Kiosk settings, changed from the hidden Setup screen. Stored in
+ * Kiosk settings, changed from the Setup screen. Stored in
  * localStorage on this device.
  */
 import { TOKENS } from './config';

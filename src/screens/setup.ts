@@ -3,6 +3,7 @@ import { draftFrom, markAt, nudge, remove, rename, type DraftSection } from '../
 import { sectionIndexAt, sectionsFromOverride, type SectionOverride } from '../lyrics/sections';
 import { ACCENTS, TEXT_SCALES, type Settings } from '../settings';
 import { el, mmss } from '../util/format';
+import { PressInterpreter, type PressAction } from '../controls/press';
 
 export interface SetupHooks {
   settings: () => Settings;
@@ -31,7 +32,7 @@ export interface SetupHooks {
 }
 
 /**
- * Reached only by holding the top-left corner (the kiosk is locked with
+ * Opened from the gear in the top-left corner (the kiosk is locked with
  * Guided Access). Big rows, used with dry hands, but still ≥88px targets.
  */
 export class SetupScreen {
@@ -264,7 +265,7 @@ export class SetupScreen {
     this.transfer = null;
     this.h.disconnect();
     this.message =
-      'Login copied, and this device is signed out. On the iPad: hold the top-left corner for Setup, then tap “Paste login”. Afterwards, copy something else here so the login doesn’t sit on the clipboard.';
+      'Login copied, and this device is signed out. On the iPad: tap the gear (top left) for Setup, then tap “Paste login”. Afterwards, copy something else here so the login doesn’t sit on the clipboard.';
     this.render();
   }
 
@@ -395,39 +396,57 @@ export class SetupScreen {
 }
 
 /**
- * Hidden long-press target in the top-left corner of the window. Holding for
- * `ms` opens Setup; a brief touch (or a water droplet) does nothing. A small
- * wobble is allowed — wet fingers and trackpads drift.
+ * The settings button: a quiet gear in the top-left corner of the window.
+ * A deliberate tap (or a hold) opens Setup; water is filtered the same way
+ * as Restart / Skip, so a droplet or a smear won't open it mid-song.
  */
-export function attachHiddenLongPress(onOpen: () => void, ms = 2000): void {
-  const zone = el('div', 'secret-corner');
-  zone.setAttribute('aria-hidden', 'true');
-  let timer = 0;
-  let x0 = 0;
-  let y0 = 0;
-  const cancel = () => {
-    clearTimeout(timer);
-    timer = 0;
+export function attachSetupButton(onOpen: () => void): HTMLElement {
+  const btn = el('div', 'setup-gear');
+  btn.setAttribute('role', 'button');
+  btn.setAttribute('aria-label', 'Settings');
+  btn.innerHTML =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6a.5.5 0 0 0 .1-.6l-2-3.5a.5.5 0 0 0-.6-.2l-2.5 1a7.4 7.4 0 0 0-1.7-1l-.4-2.6a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 0-.5.5l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.5a.5.5 0 0 0 .1.6L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6a.5.5 0 0 0-.1.6l2 3.5a.5.5 0 0 0 .6.2l2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1a.5.5 0 0 0 .6-.2l2-3.5a.5.5 0 0 0-.1-.6L19.4 13zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>';
+  // Tap (70ms–1.5s) or hold (fires at 0.6s) both open it.
+  const p = new PressInterpreter({ holdMs: 600, repeatMs: 60_000, cooldownMs: 1000 });
+  let ticker = 0;
+  const fire = (actions: PressAction[]) => {
+    if (!actions.length) return;
+    clearInterval(ticker);
+    ticker = 0;
+    btn.classList.remove('pressing');
+    onOpen();
   };
-  zone.addEventListener('pointerdown', (e) => {
+  const sync = () => btn.classList.toggle('pressing', p.pressing);
+  btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    cancel();
-    x0 = e.clientX;
-    y0 = e.clientY;
     try {
-      zone.setPointerCapture(e.pointerId);
+      btn.setPointerCapture(e.pointerId);
     } catch {
-      /* not supported: fine */
+      /* fine */
     }
-    timer = window.setTimeout(() => {
-      timer = 0;
-      onOpen();
-    }, ms);
+    p.down(e.pointerId, performance.now(), e.clientX, e.clientY);
+    sync();
+    if (!ticker) ticker = window.setInterval(() => fire(p.tick(performance.now())), 100);
   });
-  zone.addEventListener('pointermove', (e) => {
-    if (timer && Math.hypot(e.clientX - x0, e.clientY - y0) > 40) cancel();
+  btn.addEventListener('pointermove', (e) => {
+    p.move(e.pointerId, e.clientX, e.clientY);
+    sync();
   });
-  for (const ev of ['pointerup', 'pointercancel'] as const) zone.addEventListener(ev, cancel);
-  zone.addEventListener('contextmenu', (e) => e.preventDefault());
-  document.body.append(zone);
+  btn.addEventListener('pointerup', (e) => {
+    fire(p.up(e.pointerId, performance.now()));
+    sync();
+    if (!p.pressing) {
+      clearInterval(ticker);
+      ticker = 0;
+    }
+  });
+  btn.addEventListener('pointercancel', (e) => {
+    p.cancel(e.pointerId);
+    sync();
+    clearInterval(ticker);
+    ticker = 0;
+  });
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.body.append(btn);
+  return btn;
 }

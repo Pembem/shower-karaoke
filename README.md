@@ -20,7 +20,7 @@ Sections (Intro, Verse, Chorus, Bridge, Break, Outro) are guessed from the lyric
 
 ### Controls
 
-Two big, quiet corners at the bottom — the only touch targets in the shower:
+Two big, quiet corners at the bottom, plus the settings gear top left:
 
 - **Restart** (bottom left): tap to go back to the start (counts as a retake); hold to go back 10 s, again every second you keep holding.
 - **Skip** (bottom right): tap for the next song.
@@ -29,7 +29,7 @@ Built to ignore water: touches shorter than 0.07 s, two-contact smears, sliding 
 
 ### Setup
 
-Hold the **top-left corner for 2 seconds**. (On a computer, press **S**; **Escape** closes it.)
+Tap the **gear** in the top-left corner (holding it works too). It ignores water the same way the corners do. On a computer you can also press **S**; **Escape** closes it.
 
 - **Spotify** — connect / reconnect / disconnect, and copy or paste a login between devices.
 - **Sections** — fix the playing song's labels: tap a name to cycle it (verses number themselves), nudge starts by a second, remove, or *Mark a new section here* as the song plays. *Back to automatic* undoes it.
@@ -45,7 +45,7 @@ Tested target: iPad Pro 9.7″, iPadOS 16, landscape (1024 × 768).
    - Home Screen apps keep their own storage, separate from Safari, so sign in from the Home Screen app itself.
    - If the sign-in page doesn't return you to the app, use it in a Safari tab instead (Safari shows its toolbar, but everything else works the same).
    - **If Spotify's sign-in won't work on the iPad at all** (for example, its emailed code page keeps reloading), sign in on another device and move the login across:
-     1. On your Mac or iPhone, open https://pembem.github.io/shower-karaoke/, connect Spotify, then open Setup (press **S** on a Mac) and tap **Copy login for another device → Copy and sign out here**.
+     1. On your Mac or iPhone, open https://pembem.github.io/shower-karaoke/, connect Spotify, then open Setup (the gear, top left) and tap **Copy login for another device → Copy and sign out here**.
      2. On the iPad, in Setup, tap **Paste login** (or press and hold in the box, tap Paste, then **Use the login in the box**). Apple's Universal Clipboard carries it between your devices.
      3. Copy something else afterwards so the login doesn't stay on the clipboard. The copied text controls your Spotify playback through this app, so paste it nowhere else.
 
