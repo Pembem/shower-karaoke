@@ -10,7 +10,7 @@ Live at **https://pembem.github.io/shower-karaoke/**
 
 | Screen | When |
 | --- | --- |
-| **Singing** | A song with synced lyrics is playing. Previous, current (lit word by word) and next lines; the section you're in (top right) with a strip of the song's sections; a progress bar; *Next: title — artist* from your queue. |
+| **Singing** | A song with synced lyrics is playing. Previous, current (lit word by word) and next lines; the section you're in (top right) with a strip of the song's sections; a progress bar; *Next: title — artist* from your queue. Karaoke-style cues: an *Intro* / *Instrumental* card with time left during long gaps, the coming line shown early with 3-2-1 dots before vocals return, the header counting into the next section (“Chorus in 3”), and bracketed backing vocals drawn smaller and quieter. |
 | **By heart** | The song has no synced lyrics: the time left (and its sections, if you've marked them). |
 | **Up next** | The last 10 s of a song, once its lyrics are done: the next song, a countdown, and the two after it. |
 | **Tally** | 20 s after your queue runs out (or 5 min after you stop): songs sung, time, retakes, streak, top songs this month. Starting music again dismisses it. |

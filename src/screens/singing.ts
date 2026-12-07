@@ -1,6 +1,10 @@
 import { CONFIG } from '../config';
 import type { LyricLine } from '../lyrics/lrc';
 import {
+  backingMask,
+  countdownDots,
+  LEAD_IN,
+  leadInAt,
   lineFraction,
   lineIndexAt,
   lineTiming,
@@ -38,15 +42,41 @@ export function currentLineSize(text: string): 'xl' | 'l' | 'm' | 's' {
 
 const BREAK = '· · ·';
 
+/** A lyric line as word spans; bracketed backing vocals get their own class. */
+function wordSpans(text: string): HTMLSpanElement[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const bv = backingMask(words);
+  return words.map((w, k) => el('span', bv[k] ? 'w bv' : 'w', [w]));
+}
+
+/** Fills a (non-current) line, keeping backing vocals styled. */
+function setLine(node: HTMLElement, text: string): void {
+  if (node.dataset.text === text) return;
+  node.dataset.text = text;
+  const spans = wordSpans(text);
+  node.replaceChildren(...spans.flatMap((sp, k) => (k ? [' ', sp] : [sp])));
+}
+
+type LyricMode =
+  /** A line is being sung. */
+  | { kind: 'line'; i: number }
+  /** Long intro / instrumental, the next line still far off: a card with time left. */
+  | { kind: 'card'; next: number; intro: boolean }
+  /** The next line is coming after a gap: shown early, with 3-2-1 dots. */
+  | { kind: 'upcoming'; next: number }
+  /** A short break marker, or nothing to show. */
+  | { kind: 'break'; i: number };
+
 export class SingingScreen {
   readonly root: HTMLElement;
   private header = new SongHeader();
   private lyrics: HTMLElement;
   private prev: HTMLElement;
   private cur: HTMLElement;
-  private sung: HTMLElement;
-  private rest: HTMLElement;
   private next: HTMLElement;
+  private wordEls: HTMLSpanElement[] = [];
+  private dots: HTMLElement[] = [];
+  private cardTime: HTMLElement = el('span', 'card-time');
   private elapsed: HTMLElement;
   private total: HTMLElement;
   private fill: HTMLElement;
@@ -55,16 +85,14 @@ export class SingingScreen {
 
   // Cached per-line work.
   private trackKey = '';
-  private lineIdx = -2;
+  private modeKey = '';
   private timing: LineTiming | null = null;
   private words: WordMap | null = null;
   private sungCount = -1;
 
   constructor() {
     this.prev = el('p', 'line prev');
-    this.sung = el('span', 'sung');
-    this.rest = el('span', 'rest');
-    this.cur = el('p', 'line cur', [this.sung, this.rest]);
+    this.cur = el('p', 'line cur');
     this.next = el('p', 'line next');
     this.lyrics = el('div', 'lyrics', [this.prev, this.cur, this.next]);
 
@@ -85,50 +113,105 @@ export class SingingScreen {
   render(f: SingingFrame): void {
     if (f.trackKey !== this.trackKey) {
       this.trackKey = f.trackKey;
-      this.lineIdx = -2;
+      this.modeKey = '';
     }
 
-    this.header.render(f);
-    this.sections.render(f.sections, f.posMs, f.durationMs);
+    // Sections come from lyric times, so they run on the lyrics' clock (with its lead).
+    const lyricPos = f.posMs + CONFIG.lyricLeadMs;
+    this.header.render({ ...f, posMs: lyricPos });
+    this.sections.render(f.sections, lyricPos, f.durationMs);
     this.renderLyrics(f);
     this.renderFooter(f);
   }
 
+  private lyricMode(lines: readonly LyricLine[], pos: number, durationMs: number): LyricMode {
+    const lead = leadInAt(lines, pos, durationMs, CONFIG);
+    if (lead) {
+      if (lead.msUntil > LEAD_IN.previewMs) {
+        const sungBefore = lines.slice(0, lead.next).some((l) => l.text && l.t <= pos);
+        return { kind: 'card', next: lead.next, intro: !sungBefore };
+      }
+      return { kind: 'upcoming', next: lead.next };
+    }
+    const i = lineIndexAt(lines, pos);
+    return i >= 0 && lines[i].text ? { kind: 'line', i } : { kind: 'break', i };
+  }
+
   private renderLyrics(f: SingingFrame): void {
     const pos = f.posMs + CONFIG.lyricLeadMs;
-    const i = lineIndexAt(f.lines, pos);
+    const lines = f.lines;
+    const mode = this.lyricMode(lines, pos, f.durationMs);
+    const key = mode.kind === 'line' || mode.kind === 'break' ? `${mode.kind}${mode.i}` : `${mode.kind}${mode.next}`;
 
-    if (i !== this.lineIdx) {
-      const firstChange = this.lineIdx === -2;
-      this.lineIdx = i;
-      const at = (k: number) => (k >= 0 && k < f.lines.length ? f.lines[k].text : '');
-      const curText = at(i);
-      // Previous: the last non-empty line before this one (skip break markers).
-      let p = i - 1;
-      while (p >= 0 && !f.lines[p].text) p--;
-      // Next: the next non-empty line.
-      let n = i + 1;
-      while (n < f.lines.length && !f.lines[n].text) n++;
-
-      setText(this.prev, p >= 0 ? f.lines[p].text : '');
-      setText(this.next, at(n));
-
-      if (curText) {
-        this.timing = lineTiming(f.lines, i, f.durationMs, CONFIG);
-        this.words = wordMap(curText);
-        this.cur.dataset.size = currentLineSize(curText);
-        this.cur.classList.remove('is-break');
-      } else {
-        this.timing = null;
-        this.words = null;
-        this.cur.dataset.size = 'xl';
-        this.cur.classList.add('is-break');
-        setText(this.sung, '');
-        setText(this.rest, BREAK);
-      }
+    if (key !== this.modeKey) {
+      const prevKey = this.modeKey;
+      this.modeKey = key;
+      const text = (k: number) => (k >= 0 && k < lines.length ? lines[k].text : '');
+      const nonEmptyAfter = (k: number) => {
+        let n = k + 1;
+        while (n < lines.length && !lines[n].text) n++;
+        return n;
+      };
+      const nonEmptyBefore = (k: number) => {
+        let p = k - 1;
+        while (p >= 0 && !lines[p].text) p--;
+        return p;
+      };
+      this.timing = null;
+      this.words = null;
+      this.wordEls = [];
+      this.dots = [];
       this.sungCount = -1;
+      this.cur.className = 'line cur';
+      this.prev.className = 'line prev';
 
-      if (!firstChange && typeof this.lyrics.animate === 'function') {
+      switch (mode.kind) {
+        case 'line': {
+          const t = text(mode.i);
+          setLine(this.prev, text(nonEmptyBefore(mode.i)));
+          setLine(this.next, text(nonEmptyAfter(mode.i)));
+          this.timing = lineTiming(lines, mode.i, f.durationMs, CONFIG);
+          this.words = wordMap(t);
+          this.setCurWords(t);
+          this.cur.dataset.size = currentLineSize(t);
+          break;
+        }
+        case 'upcoming': {
+          const t = text(mode.next);
+          // The dots take the previous line's slot, so nothing shifts when singing starts.
+          this.prev.className = 'line prev is-dots';
+          this.prev.dataset.text = '';
+          this.dots = [0, 1, 2].map(() => el('span', 'dot'));
+          this.prev.replaceChildren(...this.dots);
+          setLine(this.next, text(nonEmptyAfter(mode.next)));
+          this.setCurWords(t);
+          this.cur.classList.add('upcoming');
+          this.cur.dataset.size = currentLineSize(t);
+          break;
+        }
+        case 'card': {
+          setLine(this.prev, '');
+          setLine(this.next, text(mode.next));
+          this.cur.classList.add('is-card');
+          this.cur.dataset.size = 'xl';
+          this.cur.dataset.text = '';
+          this.cur.replaceChildren(el('span', 'card-name', [mode.intro ? 'Intro' : 'Instrumental']), ' ', this.cardTime);
+          break;
+        }
+        case 'break': {
+          setLine(this.prev, text(nonEmptyBefore(mode.i + 1)));
+          setLine(this.next, text(nonEmptyAfter(mode.i)));
+          this.cur.classList.add('is-break');
+          this.cur.dataset.size = 'xl';
+          this.cur.dataset.text = '';
+          this.cur.replaceChildren(el('span', 'w', [BREAK]));
+          break;
+        }
+      }
+
+      // Slide in a new line — but not when the previewed line simply starts being sung.
+      const sameLine = mode.kind === 'line' && prevKey === `upcoming${mode.i}`;
+      if (prevKey && !sameLine && typeof this.lyrics.animate === 'function') {
         // Compositor-only: transform + opacity.
         this.lyrics.animate(
           [
@@ -140,15 +223,25 @@ export class SingingScreen {
       }
     }
 
-    if (this.timing && this.words) {
+    // Per-frame updates.
+    if (mode.kind === 'card') {
+      setText(this.cardTime, mmss(lines[mode.next].t - pos));
+    } else if (mode.kind === 'upcoming') {
+      const lit = countdownDots(lines[mode.next].t - pos);
+      this.dots.forEach((d, k) => d.classList.toggle('on', k < lit));
+    } else if (this.timing && this.words) {
       const k = sungWordCount(this.words, lineFraction(this.timing, pos));
       if (k !== this.sungCount) {
         this.sungCount = k;
-        const w = this.words.words;
-        this.sung.textContent = k > 0 ? w.slice(0, k).join(' ') + (k < w.length ? ' ' : '') : '';
-        this.rest.textContent = w.slice(k).join(' ');
+        this.wordEls.forEach((w, n) => w.classList.toggle('on', n < k));
       }
     }
+  }
+
+  private setCurWords(text: string): void {
+    this.wordEls = wordSpans(text);
+    this.cur.dataset.text = text;
+    this.cur.replaceChildren(...this.wordEls.flatMap((sp, k) => (k ? [' ', sp] : [sp])));
   }
 
   private renderFooter(f: SingingFrame): void {

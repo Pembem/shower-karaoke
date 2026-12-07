@@ -21,11 +21,11 @@ const songs = [
     file: 'cold-water-anthem', title: 'Cold Water Anthem', artist: 'The Tile Echoes', durationMs: 221_000, lineMs: 4200, introMs: 9000,
     sections: [
       V('v', 'Woke up with the radio still humming', 'Coffee going cold beside the sink', 'I left the porch light on for nobody', 'Now I’m standing here too loud to think'),
-      V('c', 'So turn it up and let the walls sing back', 'Every tile’s a stadium tonight', 'Cold water running down the soundtrack', 'I’m a headline in a fog of light'),
+      V('c', 'So turn it up and let the walls sing back', 'Every tile’s a stadium tonight', 'Cold water running down the soundtrack (down the soundtrack)', 'I’m a headline in a fog of light'),
       V('v', 'Neighbours knocking on the plaster', 'I just knock right back in time', 'Every morning’s getting faster', 'Every chorus sounds like mine'),
-      V('c', 'So turn it up and let the walls sing back', 'Every tile’s a stadium tonight', 'Cold water running down the soundtrack', 'I’m a headline in a fog of light'),
+      V('c', 'So turn it up and let the walls sing back', 'Every tile’s a stadium tonight', 'Cold water running down the soundtrack (down the soundtrack)', 'I’m a headline in a fog of light'),
       V('b', 'Hold it, hold it', 'Let the steam take the high notes', 'Hold it, hold it', 'I’m not done yet'),
-      V('c', 'So turn it up and let the walls sing back', 'Every tile’s a stadium tonight', 'Cold water running down the soundtrack', 'I’m a headline in a fog of light'),
+      V('c', 'So turn it up and let the walls sing back', 'Every tile’s a stadium tonight', 'Cold water running down the soundtrack (down the soundtrack)', 'I’m a headline in a fog of light'),
     ],
   },
   {

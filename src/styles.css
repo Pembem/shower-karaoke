@@ -173,12 +173,50 @@ body {
 .line.cur[data-size='m']  { font-size: calc(56 * var(--u) * var(--ts)); }
 .line.cur[data-size='s']  { font-size: calc(48 * var(--u) * var(--ts)); }
 
-.line.cur .sung {
+.line.cur .w.on {
   color: var(--accent);
 }
-.line.cur.is-break .rest {
+/* Backing vocals — "(ooh yeah)" — smaller and quieter than the lead line. */
+.line .w.bv {
+  font-size: 0.78em;
+  font-weight: 600;
+  font-style: italic;
+  opacity: 0.7;
+}
+.line.cur.is-break,
+.line.cur.is-card {
   color: var(--muted);
   letter-spacing: 0.1em;
+}
+.line.cur.is-card .card-name {
+  text-transform: uppercase;
+}
+.line.cur.is-card .card-time {
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+/* The line coming after a gap: readable, but clearly not yet. */
+.line.cur.upcoming {
+  color: var(--secondary);
+  opacity: 0.75;
+}
+/* Lead-in dots, in the previous line's slot: 3-2-1, one per second. */
+.line.prev.is-dots {
+  display: flex;
+  align-items: center;
+  gap: calc(22 * var(--u));
+  height: calc(38 * 1.2 * var(--u) * var(--ts));
+}
+.line.prev.is-dots .dot {
+  width: calc(26 * var(--u));
+  height: calc(26 * var(--u));
+  border-radius: 50%;
+  background: var(--divider);
+  transition: background 120ms;
+}
+.line.prev.is-dots .dot.on {
+  background: var(--accent);
 }
 
 /* Empty prev/next still hold their space so the current line stays put. */
@@ -243,6 +281,13 @@ body {
   text-transform: uppercase;
   letter-spacing: 0.02em;
   min-height: 1em;
+}
+.hd-section.cue {
+  animation: cue-pulse 1s ease-in-out infinite;
+}
+@keyframes cue-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
 }
 .hd-section-next {
   font-size: calc(17 * var(--u));
@@ -523,7 +568,6 @@ body {
   inset: 0;
   width: 100%;
   height: 100%;
-  transform: rotate(-90deg);
 }
 .un-ring-track,
 .un-ring-arc {
@@ -532,15 +576,11 @@ body {
 }
 .un-ring-track { stroke: var(--divider); }
 .un-ring-arc { stroke: var(--accent); stroke-linecap: round; }
+/* Positioned in code from the digits' measured outline (see numberPosition). */
 .un-ring-num {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   font-family: var(--font-head);
   font-weight: 700;
-  font-size: calc(64 * var(--u));
+  fill: var(--text);
 }
 .un-count-text {
   display: flex;

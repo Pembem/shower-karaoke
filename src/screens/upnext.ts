@@ -15,6 +15,41 @@ export interface UpNextFrame {
 const SVG = 'http://www.w3.org/2000/svg';
 const R = 54;
 const CIRC = 2 * Math.PI * R;
+/** Countdown digits, in SVG units (the ring's viewBox is 120). */
+const NUM_SIZE = 58;
+const NUM_FONT = (px: number) => `700 ${px}px "Space Grotesk", system-ui, sans-serif`;
+
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+const offsets = new Map<string, { x: number; y: number }>();
+
+/**
+ * Where to put a number's baseline so its *drawn* digits sit dead centre in
+ * the ring. Browsers place text in a line box differently (Safari vs
+ * Chrome), so this measures the glyphs themselves.
+ */
+export function numberPosition(text: string): { x: number; y: number } {
+  const hit = offsets.get(text);
+  if (hit) return hit;
+  measureCtx ??= document.createElement('canvas').getContext('2d');
+  const ctx = measureCtx;
+  let pos = { x: 60 - (text.length * NUM_SIZE * 0.6) / 2, y: 60 + NUM_SIZE * 0.35 }; // rough fallback
+  if (ctx) {
+    ctx.font = NUM_FONT(100);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    const m = ctx.measureText(text);
+    const k = NUM_SIZE / 100;
+    if (m.actualBoundingBoxAscent > 0) {
+      pos = {
+        x: 60 - ((m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2) * k,
+        y: 60 + ((m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2) * k,
+      };
+      // Only trust it once the real font is in (else it's the fallback's shape).
+      if (!document.fonts || document.fonts.check(NUM_FONT(100))) offsets.set(text, pos);
+    }
+  }
+  return pos;
+}
 
 export function titleSize(title: string): 'xl' | 'l' | 'm' {
   const n = title.length;
@@ -28,7 +63,7 @@ export class UpNextScreen {
   private ending = el('div', 'un-cue');
   private title = el('h1', 'un-title');
   private sub = el('div', 'un-sub');
-  private ringNum = el('div', 'un-ring-num');
+  private ringNum: SVGTextElement;
   private ringArc: SVGCircleElement;
   private startIn = el('div', 'un-start');
   private list = el('div', 'un-list');
@@ -50,15 +85,21 @@ export class UpNextScreen {
     track.setAttribute('class', 'un-ring-track');
     arc.setAttribute('class', 'un-ring-arc');
     arc.setAttribute('stroke-dasharray', CIRC.toFixed(2));
-    svg.append(track, arc);
+    // Start the arc at 12 o'clock (rotating only the arc keeps the number upright).
+    arc.setAttribute('transform', 'rotate(-90 60 60)');
+    const num = document.createElementNS(SVG, 'text');
+    num.setAttribute('class', 'un-ring-num');
+    num.setAttribute('font-size', String(NUM_SIZE));
+    svg.append(track, arc, num);
     this.ringArc = arc;
+    this.ringNum = num;
 
     this.aside = el('aside', 'un-set', [el('div', 'un-set-head', [el('div', 'un-set-title', ['After that'])]), this.list]);
     this.root = el('section', 'screen upnext', [
       el('div', 'un-main', [
         this.label,
         el('div', 'un-song', [this.ending, this.title, this.sub]),
-        el('div', 'un-count', [el('div', 'un-ring', [svg, this.ringNum]), el('div', 'un-count-text', [this.startIn])]),
+        el('div', 'un-count', [el('div', 'un-ring', [svg]), el('div', 'un-count-text', [this.startIn])]),
       ]),
       this.aside,
     ]);
@@ -74,7 +115,13 @@ export class UpNextScreen {
     setText(this.sub, `${next.artist} · ${mmss(next.durationMs)}`);
 
     const secs = Math.max(1, Math.ceil(f.leftMs / 1000));
-    setText(this.ringNum, String(secs));
+    const label = String(secs);
+    if (this.ringNum.textContent !== label || !this.ringNum.hasAttribute('x')) {
+      const at = numberPosition(label);
+      this.ringNum.textContent = label;
+      this.ringNum.setAttribute('x', at.x.toFixed(2));
+      this.ringNum.setAttribute('y', at.y.toFixed(2));
+    }
     setText(this.startIn, `Starts in ${secs} second${secs === 1 ? '' : 's'}`);
     this.ringArc.setAttribute('stroke-dashoffset', (CIRC * (1 - Math.max(0, f.leftMs) / f.windowMs)).toFixed(1));
 

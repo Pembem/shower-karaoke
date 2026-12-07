@@ -90,3 +90,66 @@ export function sungWordCount(map: WordMap, fraction: number): number {
   }
   return map.words.length;
 }
+
+export interface LeadIn {
+  /** Index of the line about to be sung. */
+  next: number;
+  /** Until that line starts. */
+  msUntil: number;
+}
+
+export const LEAD_IN = {
+  /** Only gaps at least this long (intro, instrumental break) get a lead-in. */
+  minGapMs: 4000,
+  /** The coming line shows this long before it starts. */
+  previewMs: 8000,
+  /** Countdown dots for the last this-many seconds. */
+  countdownSec: 3,
+};
+
+/**
+ * Karaoke-style lead-in: when nothing is being sung and the next line is
+ * after a real gap (intro, instrumental), which line is coming and how soon.
+ * Null while singing, between tightly packed lines, or after the last line.
+ */
+export function leadInAt(
+  lines: readonly LyricLine[],
+  posMs: number,
+  trackEndMs: number,
+  opts: { maxLineMs: number; msPerChar: number },
+  minGapMs = LEAD_IN.minGapMs,
+): LeadIn | null {
+  const i = lineIndexAt(lines, posMs);
+  let n = i + 1;
+  while (n < lines.length && !lines[n].text) n++;
+  if (n >= lines.length) return null;
+
+  // When the last sung line finished (0 if nothing has been sung yet).
+  let p = i;
+  while (p >= 0 && !lines[p].text) p--;
+  const sungEnd = p >= 0 ? lineTiming(lines, p, trackEndMs, opts).end : 0;
+  if (posMs < sungEnd) return null; // still singing
+  if (lines[n].t - sungEnd < minGapMs) return null; // just a breath between lines
+  return { next: n, msUntil: lines[n].t - posMs };
+}
+
+/** Dots to show (3, 2, 1) in the final seconds; 0 before that. */
+export function countdownDots(msUntil: number, sec = LEAD_IN.countdownSec): number {
+  if (msUntil <= 0 || msUntil > sec * 1000) return 0;
+  return Math.ceil(msUntil / 1000);
+}
+
+/**
+ * Which words are backing vocals: anything inside (round brackets), as synced
+ * lyrics usually write them — "I'm on my way (on my way)". Unclosed brackets
+ * run to the end of the line.
+ */
+export function backingMask(words: readonly string[]): boolean[] {
+  let inside = false;
+  return words.map((w) => {
+    if (w.startsWith('(')) inside = true;
+    const bv = inside;
+    if (w.includes(')')) inside = false;
+    return bv;
+  });
+}

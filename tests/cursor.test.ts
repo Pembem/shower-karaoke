@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lineFraction, lineIndexAt, lineTiming, sungWordCount, wordMap } from '../src/lyrics/cursor';
+import { backingMask, countdownDots, leadInAt, lineFraction, lineIndexAt, lineTiming, sungWordCount, wordMap } from '../src/lyrics/cursor';
 
 const lines = [
   { t: 1000, text: 'one two three' },
@@ -76,5 +76,52 @@ describe('word progress', () => {
       prev = k;
     }
     expect(prev).toBe(10);
+  });
+});
+
+describe('leadInAt (karaoke lead-in)', () => {
+  const opts = { maxLineMs: 7000, msPerChar: 85 };
+  const L = (t: number, text: string) => ({ t, text });
+  // 12s intro, two packed lines, a 20s instrumental, then more.
+  const lines = [
+    L(12_000, 'First line of the song'),
+    L(15_000, 'Second line right after'),
+    L(38_000, 'Back in after the break'),
+    L(41_000, 'And on we go'),
+  ];
+
+  it('counts down the intro to the first line', () => {
+    expect(leadInAt(lines, 0, 200_000, opts)).toEqual({ next: 0, msUntil: 12_000 });
+    expect(leadInAt(lines, 9_500, 200_000, opts)).toEqual({ next: 0, msUntil: 2500 });
+  });
+
+  it('is off while singing and between packed lines', () => {
+    expect(leadInAt(lines, 13_000, 200_000, opts)).toBeNull();
+    expect(leadInAt(lines, 14_900, 200_000, opts)).toBeNull(); // 3s to the next line: a breath, not a gap
+  });
+
+  it('comes back for an instrumental break, once the last line is done', () => {
+    expect(leadInAt(lines, 16_000, 200_000, opts)).toBeNull(); // "Second line" still being sung
+    expect(leadInAt(lines, 30_000, 200_000, opts)).toEqual({ next: 2, msUntil: 8000 });
+  });
+
+  it('skips blank break markers and stops after the last line', () => {
+    const withBlank = [L(5000, 'Hello there my friend'), L(9000, ''), L(25_000, 'Again')];
+    expect(leadInAt(withBlank, 20_000, 60_000, opts)).toEqual({ next: 2, msUntil: 5000 });
+    expect(leadInAt(lines, 60_000, 200_000, opts)).toBeNull();
+  });
+
+  it('shows 3, 2, 1 dots in the last three seconds', () => {
+    expect([4000, 3000, 2500, 2000, 1001, 1000, 1, 0].map((ms) => countdownDots(ms))).toEqual([0, 3, 3, 2, 2, 1, 1, 0]);
+  });
+});
+
+describe('backingMask', () => {
+  const m = (s: string) => backingMask(s.split(' '));
+  it('marks bracketed words', () => {
+    expect(m("I'm on my way (on my way)")).toEqual([false, false, false, false, true, true, true]);
+    expect(m('(Ooh) here we go')).toEqual([true, false, false, false]);
+    expect(m('no brackets here')).toEqual([false, false, false]);
+    expect(m('unclosed (ooh yeah')).toEqual([false, true, true]);
   });
 });
